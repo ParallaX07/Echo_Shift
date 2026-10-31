@@ -114,6 +114,7 @@ SETTINGS_ITEMS = (
     "sfx_volume",
     "mute",
     "reduced_motion",
+    "reduce_flashing",
     "crt",
     "fullscreen",
     "close",
@@ -535,7 +536,10 @@ class Game:
         self.message_error = error
         self.message = message.upper()
         self.message_frames = MESSAGE_FRAMES
-        self.flash = FLASH_FRAMES if error else 0
+        # The red outline and bar flash are flashes: reduce flashing removes them.
+        self.flash = (
+            FLASH_FRAMES if error and not self.progress.settings.reduce_flashing else 0
+        )
 
     def act(self, action: Move | Wait | InteractAtConsole) -> None:
         event = (
@@ -614,6 +618,7 @@ class Game:
         if self.mode == "game" and self.modal != "lesson_choice":
             self.intro_frames = max(0, self.intro_frames - 1)
         self.motion.set_reduced(self.progress.settings.reduced_motion)
+        self.motion.set_reduce_flashing(self.progress.settings.reduce_flashing)
         self.track_device()
         if self.gameplay_input():
             self.motion.snap_input()  # new input ends running animations first
@@ -629,6 +634,9 @@ class Game:
         self.hear(before, seen)
         self.walker.tick(self.played)
         self.motion.tick()
+        if self.audio.deferred and not self.motion.clear_held():
+            self.audio.release()  # the burst is up: the clear sound and sting join it
+            self.sync_music()
 
     def gameplay_input(self) -> bool:
         """Whether any gameplay key, pad or mouse button went down this frame."""
@@ -711,7 +719,13 @@ class Game:
         refusal, else a menu change, then the state difference (`audio.sfx_for`)."""
         cue = self.heard if self.heard is not None else self.ui_cue(seen)
         self.audio.apply_settings(self.progress.settings)
-        self.audio.on_transition(before, cue, self.state)
+        held = self.motion.clear_held()
+        self.audio.on_transition(before, cue, self.state, held)
+        if not held:
+            self.audio.release()  # a clear that waited for the hold, which has ended
+            self.sync_music()
+
+    def sync_music(self) -> None:
         self.audio.sync_music(
             audio.music_for(
                 self.mode, self.modal, self.state.phase, self.level, LEVEL_COUNT
@@ -967,7 +981,7 @@ class Game:
         elif item == "fullscreen":
             self.toggle_fullscreen()
             return
-        elif item in ("mute", "reduced_motion", "crt"):
+        elif item in ("mute", "reduced_motion", "reduce_flashing", "crt"):
             setattr(settings, item, not getattr(settings, item))
             if item == "crt":
                 self.apply_screen_mode()

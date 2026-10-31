@@ -180,6 +180,7 @@ class Audio:
         self.applied: tuple | None = None
         self.duck_age: int | None = None  # frames into a dip, None when not ducked
         self.steps: dict[str, int] = {}  # how many times each step sound has played
+        self.deferred: str | None = None  # an effect waiting for the clear hold to end
         folder = directory or resource_path("assets", "audio")
         self.guard(self.load, folder)
 
@@ -288,8 +289,11 @@ class Audio:
         position = self.player.play_pos(MUSIC_CHANNELS[0])
         return 0.0 if position is None else float(position[1])
 
-    def sync_music(self, wanted: str | None) -> None:
-        """Switch when the screen's track changes; follow a finished one."""
+    def sync_music(self, wanted: str | None, hold: bool = False) -> None:
+        """Switch when the screen's track changes; follow a finished one. While the
+        clear is held the change waits for the call that follows it."""
+        if hold:
+            return
         if wanted != self.target:
             self.target = wanted
             self.play_music(wanted)
@@ -318,8 +322,20 @@ class Audio:
         self.steps[sfx_id] = count + 1
         return copies[count % len(copies)]
 
-    def on_transition(self, prev: State, result: object, new: State) -> str | None:
-        """Play the effect for one step of the game and return its id."""
+    def on_transition(
+        self, prev: State, result: object, new: State, hold: bool = False
+    ) -> str | None:
+        """Play the effect for one step of the game and return its id. With `hold`
+        the clear effect waits for `release` (the screen holds still a moment)."""
         sfx_id = sfx_for(prev, result, new)
-        self.play_sfx(sfx_id)
+        if hold and sfx_id == "clear":
+            self.deferred = sfx_id
+        else:
+            self.play_sfx(sfx_id)
         return sfx_id
+
+    def release(self) -> None:
+        """Play the effect that was waiting for the hold to end."""
+        sfx_id, self.deferred = self.deferred, None
+        if sfx_id is not None:
+            self.play_sfx(sfx_id)

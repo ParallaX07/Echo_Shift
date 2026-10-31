@@ -132,8 +132,8 @@ preparation. It is a bar button and a pause-menu action without a bare key.
 
 The pause menu lists Resume, Undo, Retry from launch, Restart chamber,
 Re-record, Chamber select, Settings, Controls and Quit to title. Settings holds
-music volume and SFX volume (0 to 7, applied at once), mute, reduced motion, the
-CRT look and fullscreen; Left and Right (or a click on the left or right half of
+music volume and SFX volume (0 to 7, applied at once), mute, reduced motion, reduce
+flashing, the CRT look and fullscreen; Left and Right (or a click on the left or right half of
 a row) change a value, and every change is saved at once. Controls opens the
 guide on its Controls page. The CRT look is Pyxel's retro screen mode (the window
 adds the scanline filter); it is off by default, so the crisp mode is used. The
@@ -179,7 +179,16 @@ wall and back, and gates, pads, elevators, the echo, lighting changes, failures
 and clearing a chamber have short animations. The rules step at once on every
 input and a new input ends any running animation first, so nothing is queued or
 lost. With reduced motion on there are no glides, shakes, fades or flashes: each
-change simply shows its end state.
+change simply shows its end state. Reduce flashing is a separate setting that only
+removes the flashes (the white shock, the conduit flash and the red refusal
+outline); glides, shakes and fades stay.
+
+The shake follows how big an event is. Steps, waits and filled slots do not shake;
+a pad, gate, cell pickup or power change adds a tiny nudge; a launch, failure,
+shock or clear adds more. Every event adds to one shake that fades within half a
+second and never goes past a fixed size. Clearing a chamber holds the picture still
+for four frames, then the sparks and the clear sound start together; any key or
+click starts them at once.
 
 Holding a movement key walks continuously: a fresh press steps at once, and while
 the key stays down the next step starts the frame the previous glide lands, so
@@ -362,7 +371,7 @@ WASD/arrow keys and Enter or a mouse click on an unlocked card; menus do not
 advance turns. Completing a chamber unlocks the next one, stored as an
 `unlocked` integer in the per-user progress file, which also holds a `version`,
 per-chamber `goals` and player `settings` (volumes 0-7, mute, reduced motion,
-CRT). A missing or damaged field falls back to its default and never clears
+CRT, reduce flashing). A missing or damaged field falls back to its default and never clears
 valid unlocks. Validated guided steps, lesson summaries and ordered hints live
 in each chamber JSON; their text names keys only through placeholders that the
 action table fills in. Each visit offers a guided lesson (Enter) or free play

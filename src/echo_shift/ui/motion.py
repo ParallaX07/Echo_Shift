@@ -19,6 +19,46 @@ from echo_shift.engine.turn import Failed
 
 FPS = 60
 
+
+class Tier(NamedTuple):
+    """How hard an event hits: the shake it adds, whether it may flash and how far
+    the thing it pops swells (a share of its own size)."""
+
+    trauma: float
+    flash: bool
+    pop: float
+
+
+class Event(NamedTuple):
+    """An event's tier and the sound it makes. `weight` scales the tier's trauma
+    for the events that should hit softer than the rest of their tier."""
+
+    tier: str
+    sfx: str
+    weight: float = 1.0
+
+
+# Small events are felt as movement only, medium ones as a nudge and a flash, large
+# ones as a proper shake. The sound ids are the ones `audio.sfx_for` picks.
+TIERS = {
+    "small": Tier(trauma=0.0, flash=False, pop=0.3),
+    "medium": Tier(trauma=0.12, flash=True, pop=0.5),
+    "large": Tier(trauma=0.55, flash=True, pop=0.0),
+}
+EVENTS = {
+    "step": Event("small", "move"),
+    "wait": Event("small", "wait"),
+    "slot": Event("small", "record_tick"),
+    "pad": Event("medium", "pad_on"),
+    "gate": Event("medium", "gate_open"),
+    "pickup": Event("medium", "pickup"),
+    "power": Event("medium", "power_on"),
+    "launch": Event("large", "launch", 0.5),
+    "fail": Event("large", "fail"),
+    "zap": Event("large", "zap"),
+    "clear": Event("large", "clear", 0.5),
+}
+
 WALK_FRAMES = 15  # player or echo gliding one tile, steadily
 STRIDE_FRAMES = 5  # frames per step sprite while gliding
 NUDGE_FRAMES = 8  # a refused move: out and back
@@ -32,8 +72,11 @@ PAD_GLOW_FRAMES = 15  # pad_timed_off, pad_timed_glow_0..2, pad_timed_on (or bac
 TICK_FRAMES = 10  # a timed pad's countdown number hops once per turn
 TICK_LIFT = 0.08  # of a tile
 LIGHT_FRAMES = 12  # tiles fading between lit and dark
-SHAKE_FRAMES = 18  # failure screen shake
-SHAKE_AMPLITUDE = 0.06  # of a tile, fading to nothing
+TRAUMA_FRAMES = 30  # full trauma dies away in this many frames
+MAX_AMPLITUDE = 0.2  # of a tile, at full trauma; a failure (0.55) peaks near 0.06
+SHAKE_SPEED = (1.3, 1.9)  # radians per frame of the two axes' waves
+SHAKE_PHASE = 1.0
+CLEAR_FREEZE = 4  # frames the world holds still as a chamber is cleared
 VIGNETTE_FRAMES = 30  # red edge after a failure
 BURST_FRAMES = 36  # chamber-clear sparks
 BURST_COUNT = 12
@@ -45,7 +88,7 @@ SPARKLE_RADIUS = 0.7  # tiles
 SPARKLE_COLOURS = (10, 7, 9)
 PICKUP_LEAD = 4  # the cell waits a moment on its tile, as the player steps on it
 CELL_POP_FRAMES = 6  # ... then swells a little
-CELL_POP_GROW = 0.5
+CELL_POP_GROW = TIERS["medium"].pop
 CELL_FLY_FRAMES = 28  # ... and flies in an arc to the power readout
 CELL_FLY_SHRINK = 0.35  # its size on arrival, as a share of its size on the tile
 PICKUP_FRAMES = PICKUP_LEAD + CELL_POP_FRAMES + CELL_FLY_FRAMES
@@ -74,7 +117,7 @@ FLASH_LIMIT = 2  # fewer than 3 a second
 FADE_FRAMES = 18  # a new screen fading in from the background colour
 UNDO_PACE = 2  # an undo replays the step it undoes backwards, this much faster
 POP_FRAMES = 8  # a timeline slot growing and settling as it is filled
-POP_GROW = 0.3  # extra size of a slot at the top of its pop
+POP_GROW = TIERS["small"].pop  # extra size of a slot at the top of its pop
 POWER_FRAMES = 12  # the power bar easing to a new load
 DRAWER_FRAMES = 10  # the console drawer sliding in or out
 BUTTON_FRAMES = 10  # a bottom-bar button sliding in or out
@@ -101,7 +144,6 @@ LENGTHS = {
     "glow": PAD_GLOW_FRAMES,
     "tick": TICK_FRAMES,
     "light": LIGHT_FRAMES,
-    "shake": SHAKE_FRAMES,
     "vignette": VIGNETTE_FRAMES,
     "burst": BURST_FRAMES,
     "fade": FADE_FRAMES,
@@ -229,15 +271,19 @@ def light_progress(elapsed: int) -> float:
     return ease_in_out(progress(elapsed, LIGHT_FRAMES))
 
 
-def shake(elapsed: int) -> tuple[float, float]:
-    """Screen offset in tiles: a fast wobble that dies away to exactly (0, 0)."""
-    if elapsed >= SHAKE_FRAMES:
-        return 0.0, 0.0
-    left = 1.0 - progress(elapsed, SHAKE_FRAMES)
-    amount = SHAKE_AMPLITUDE * left
+def trauma_of(event: str) -> float:
+    """The shake an event adds: its tier's trauma, scaled by the event's weight."""
+    entry = EVENTS[event]
+    return TIERS[entry.tier].trauma * entry.weight
+
+
+def shake_offset(trauma: float, clock: int) -> tuple[float, float]:
+    """Screen offset in tiles: slow sine waves scaled by trauma squared, so small
+    hits barely move the room. Exactly (0, 0) without trauma; no randomness."""
+    amount = MAX_AMPLITUDE * trauma * trauma
     return (
-        amount * (1 if elapsed // 2 % 2 == 0 else -1),
-        amount * 0.5 * (1 if (elapsed + 1) // 3 % 2 == 0 else -1),
+        amount * math.sin(clock * SHAKE_SPEED[0]),
+        amount * 0.5 * math.sin(clock * SHAKE_SPEED[1] + SHAKE_PHASE),
     )
 
 
@@ -523,9 +569,13 @@ class Motion:
     """The running timelines. `start` builds them from a state difference, `tick`
     advances one frame, `snap` ends them all, and the queries say what to draw."""
 
-    def __init__(self, reduced: bool = False) -> None:
+    def __init__(self, reduced: bool = False, reduce_flashing: bool = False) -> None:
         self.reduced = reduced
+        self.reduce_flashing = reduce_flashing
         self.clock = 0
+        self.trauma = 0.0  # 0..1, what the shake is made of; decays every frame
+        self._hold = 0  # frames the world still holds as a chamber is cleared
+        self._burst_at: Position | None = None  # where the burst starts after it
         self._effects: dict[tuple[str, object], Effect] = {}
         self._pace = 1
         self._trail: list[Position] = []
@@ -535,7 +585,7 @@ class Motion:
 
     @property
     def running(self) -> bool:
-        return bool(self._effects)
+        return bool(self._effects) or self._hold > 0
 
     def set_reduced(self, reduced: bool) -> None:
         if reduced:
@@ -543,8 +593,26 @@ class Motion:
             self.forget()
         self.reduced = reduced
 
+    def set_reduce_flashing(self, reduce_flashing: bool) -> None:
+        self.reduce_flashing = reduce_flashing
+
+    def clear_held(self) -> bool:
+        """Whether the world still holds its breath before the clear burst."""
+        return self._hold > 0
+
     def tick(self) -> None:
         self.clock += 1
+        self.trauma = max(0.0, self.trauma - 1 / TRAUMA_FRAMES)
+        if self._hold:
+            self._hold -= 1
+            # Held: nothing advances, so every timeline stays where it started.
+            self._effects = {
+                key: replace(effect, start=effect.start + 1)
+                for key, effect in self._effects.items()
+            }
+            if not self._hold:
+                self._end_hold()
+            return
         self._effects = {
             key: effect
             for key, effect in self._effects.items()
@@ -555,6 +623,16 @@ class Motion:
     def snap(self) -> None:
         """Jump every timeline to its end: the screen shows the new state."""
         self._effects = {}
+        self.trauma = 0.0
+        self._hold = 0
+        self._burst_at = None
+
+    def _end_hold(self) -> None:
+        """The hold is over: the burst starts."""
+        self._hold = 0
+        at, self._burst_at = self._burst_at, None
+        if at is not None:
+            self._add("burst", None, at)
 
     def snap_input(self) -> None:
         """A new input ends the running timelines, except what a pickup leaves.
@@ -563,7 +641,8 @@ class Motion:
         to the real capacity (it would have waited for the cell to land). The
         floating "+N MAX", the sparks and the readout's count-up, pulse and hop
         carry on, so a held key walking over a cell still shows them. `start`
-        drops them as well when the step is anything but plain free roam."""
+        drops them as well when the step is anything but plain free roam.
+        A clear still holding its breath goes straight to the burst."""
         kept = {}
         for key, effect in self._effects.items():
             if key[0] not in AFTERGLOW:
@@ -574,6 +653,9 @@ class Motion:
                     effect = replace(effect, start=self.clock - landed)
             kept[key] = effect
         self._effects = kept
+        self.trauma = 0.0
+        if self._hold:
+            self._end_hold()
 
     def forget(self) -> None:
         """Drop the echo's ghost trail (a new run, a restore or a new screen)."""
@@ -584,8 +666,18 @@ class Motion:
     ) -> None:
         self._effects[kind, key] = Effect(self.clock, params, self._pace, delay)
 
-    def _flash(self, count: int) -> bool:
-        """Book `count` flashes unless that would make three within a second."""
+    def _hit(self, event: str) -> None:
+        """An event lands: its tier adds to the trauma, which never passes 1. An
+        undo replays a step quietly."""
+        if self._pace != 1:
+            return
+        self.trauma = min(1.0, self.trauma + trauma_of(event))
+
+    def _flash(self, count: int, event: str) -> bool:
+        """Book `count` flashes of an event unless its tier does not flash, flashing
+        is reduced, or that would make three within a second."""
+        if self.reduce_flashing or not TIERS[EVENTS[event].tier].flash:
+            return False
         self._flashes = [t for t in self._flashes if self.clock - t < FLASH_WINDOW]
         if len(self._flashes) + count > FLASH_LIMIT:
             return False
@@ -619,7 +711,9 @@ class Motion:
         `direction` is the move that was asked for; a move that went nowhere nudges.
         An `undo` runs from the state undone to the one restored, at double speed."""
         kept = self._effects if self._plain_roam(prev, new, result, undo) else {}
+        trauma = self.trauma  # a new step adds to the shake instead of restarting it
         self.snap()
+        self.trauma = trauma
         self._effects.update({k: e for k, e in kept.items() if k[0] in AFTERGLOW})
         self._pace = UNDO_PACE if undo else 1
         self._build(prev, new, result, direction, undo)
@@ -650,27 +744,30 @@ class Motion:
         if self.reduced or prev.chamber is not new.chamber:
             return
         if isinstance(result, Failed):
-            self._add("shake")
+            self._hit("zap" if result.reason == lighting.LIVE else "fail")
             self._add("vignette")
             if result.reason == lighting.LIVE:
                 # The step is refused, but the shock shows on the conduit it entered.
                 at = new.player
                 if direction is not None:
                     at = Position(at.x + direction[0], at.y + direction[1])
-                self._add("zap", None, at, self._flash(len(ZAP_BRIGHT)))
+                self._add("zap", None, at, self._flash(len(ZAP_BRIGHT), "zap"))
             return
         stepped = undo or (
             new.turns >= prev.turns and new.echo_index >= prev.echo_index
         )
         if stepped and _near(prev.player, new.player):
             self._add("slide", "player", prev.player, new.player)
+            self._hit("step")
         elif direction is not None and new.player == prev.player:
             self._add("nudge", "player", direction)
         if not undo and len(new.recording) > len(prev.recording):
             self._add("pop", len(new.recording) - 1)
+            self._hit("slot")
         self._echo(prev, new, stepped, undo)
         for device_id in prev.gates_open ^ new.gates_open:
             self._add("gate", device_id, device_id in new.gates_open)
+            self._hit("gate")
         for device_id in new.elevators_running - prev.elevators_running:
             self._add("elevator", device_id)
         timed = {pad.id: bool(pad.timer_length) for pad in new.chamber.pads}
@@ -678,6 +775,7 @@ class Motion:
             self._add(
                 "glow" if timed[pad_id] else "pad", pad_id, pad_id in new.pad_active
             )
+            self._hit("pad")
         before = dict(prev.pad_timers)
         for pad_id, left in new.pad_timers:
             if timed[pad_id] and before.get(pad_id) != left:
@@ -688,10 +786,12 @@ class Motion:
         loads = _load(prev), _load(new)
         if loads[0] != loads[1]:
             self._add("power", None, *loads)
+            self._hit("power")
         taken = frozenset() if undo else new.cells_taken - prev.cells_taken
         for energy in new.chamber.cells:
             if energy.id in taken:
                 self._add("pickup", energy.id, energy.position)
+                self._hit("pickup")
                 self._add("sparkle", energy.id, energy.position, delay=PICKUP_LEAD)
                 self._add(
                     "plus", energy.id, energy.position, energy.value, delay=PICKUP_LEAD
@@ -701,10 +801,11 @@ class Motion:
             wait = PICKUP_FRAMES if taken else 0  # a cell has to land first
             self._add("capacity", None, *capacities, wait, delay=wait)
         gained = lighting.live_conduit_tiles(new) - lighting.live_conduit_tiles(prev)
-        if gained and not undo and self._flash(1):
+        if gained and not undo and self._flash(1, "power"):
             self._add("surge", None, gained)
         if not undo and new.phase is Phase.RESULT and prev.phase is not Phase.RESULT:
-            self._add("burst", None, new.player)
+            self._hit("clear")
+            self._hold, self._burst_at = CLEAR_FREEZE, new.player
 
     def _echo(self, prev: State, new: State, stepped: bool, undo: bool) -> None:
         before, after = prev.echo_position, new.echo_position
@@ -714,6 +815,7 @@ class Motion:
         )
         if launched:
             self.forget()
+            self._hit("launch")
         if undo:
             if before is not None and after is not None and _near(before, after):
                 self._add("slide", "echo", before, after)
@@ -795,8 +897,7 @@ class Motion:
         return pos in lost, light_progress(found[0])
 
     def shake(self) -> tuple[float, float]:
-        found = self._get("shake")
-        return (0.0, 0.0) if found is None else shake(found[0])
+        return shake_offset(self.trauma, self.clock)
 
     def vignette(self) -> float:
         found = self._get("vignette")
@@ -887,7 +988,7 @@ class Motion:
     def surge(self, pos: Position) -> float:
         """Flash level 1..0 of a conduit tile that has just gone live, else 0."""
         found = self._get("surge")
-        if found is None or pos not in found[1][0]:
+        if found is None or self.reduce_flashing or pos not in found[1][0]:
             return 0.0
         return surge_level(found[0])
 
@@ -897,7 +998,8 @@ class Motion:
         if found is None:
             return None
         at, allowed = found[1]
-        return at, allowed and zap_bright(found[0]), zap_sparks(found[0])
+        flashing = allowed and not self.reduce_flashing
+        return at, flashing and zap_bright(found[0]), zap_sparks(found[0])
 
     def card_waits(self) -> bool:
         """Whether the failure card still waits for the zap flashes to end (it is

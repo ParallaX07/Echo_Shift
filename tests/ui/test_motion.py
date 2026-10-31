@@ -123,8 +123,8 @@ def test_pads_press_down_and_timed_pads_glow(active):
 def test_effects_that_return_to_rest_end_exactly_at_rest():
     assert motion.tick_lift(0) == 0 == motion.tick_lift(motion.TICK_FRAMES)
     assert motion.tick_lift(motion.TICK_FRAMES // 2) > 0
-    assert motion.shake(0) != (0, 0)
-    assert motion.shake(motion.SHAKE_FRAMES) == (0, 0)
+    assert motion.shake_offset(1.0, 1) != (0, 0)
+    assert motion.shake_offset(0.0, 1) == (0, 0)
     assert motion.vignette(0) == 0 == motion.vignette(motion.VIGNETTE_FRAMES)
     assert 0 < motion.vignette(motion.VIGNETTE_FRAMES // 5) <= 1
     assert motion.light_progress(0) == 0
@@ -276,6 +276,8 @@ def test_clear_bursts_at_the_exit():
     cleared = replace(base, phase=Phase.RESULT)
     m = Motion()
     m.start(base, cleared)
+    assert m.burst() is None  # the world holds still first
+    run(m, motion.CLEAR_FREEZE)
     at, sparks = m.burst()
     assert at == cleared.player and sparks
     run(m, motion.BURST_FRAMES)

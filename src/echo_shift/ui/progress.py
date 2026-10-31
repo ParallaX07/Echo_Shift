@@ -29,6 +29,7 @@ class Settings:
     mute: bool = False
     reduced_motion: bool = False
     crt: bool = False
+    reduce_flashing: bool = False
 
 
 @dataclass
@@ -69,7 +70,7 @@ def _settings(value: object) -> Settings:
         found = value.get(name)
         if _int(found) and 0 <= found <= MAX_VOLUME:
             setattr(settings, name, found)
-    for name in ("mute", "reduced_motion", "crt"):
+    for name in ("mute", "reduced_motion", "crt", "reduce_flashing"):
         found = value.get(name)
         if isinstance(found, bool):
             setattr(settings, name, found)

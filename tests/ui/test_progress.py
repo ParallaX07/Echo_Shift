@@ -35,7 +35,7 @@ def test_round_trip_keeps_everything_and_writes_the_version(tmp_path):
     saved = progress.Progress(
         unlocked=3,
         goals={"1": {"turns": True, "recorded": False}},
-        settings=progress.Settings(3, 0, True, True, True),
+        settings=progress.Settings(3, 0, True, True, True, True),
     )
     progress.save(saved, tmp_path)
     assert json.loads((tmp_path / "progress.json").read_text()) == {
@@ -47,10 +47,21 @@ def test_round_trip_keeps_everything_and_writes_the_version(tmp_path):
             "mute": True,
             "reduced_motion": True,
             "crt": True,
+            "reduce_flashing": True,
         },
         "version": 2,
     }
     assert progress.load(3, tmp_path) == saved
+
+
+def test_reduce_flashing_is_its_own_saved_setting_and_older_saves_lack_it(save):
+    assert progress.Settings().reduce_flashing is False
+    loaded = save(json.dumps({"settings": {"reduced_motion": True}}))
+    assert loaded.settings.reduced_motion and not loaded.settings.reduce_flashing
+    loaded = save(json.dumps({"settings": {"reduce_flashing": True}}))
+    assert loaded.settings.reduce_flashing and not loaded.settings.reduced_motion
+    loaded = save(json.dumps({"settings": {"reduce_flashing": "yes"}}))
+    assert not loaded.settings.reduce_flashing
 
 
 def test_save_creates_the_directory_and_leaves_no_temp_file(tmp_path):
