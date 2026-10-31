@@ -1,1 +1,80 @@
-{}
+{
+  "title": {
+    "mml": [
+      "T108 L16 @ENV1{0,0,127,60,102,10,0} Q88 V96 @2 @ENV1 @VIB0 O4G8.F8.E8G4G4 >D4.<F>FD4.<A#F G8.F8.E8E2 F4&16>F<A#F>D2 <G8.F8.E8G4G4 >D4.<F>FD4.<A#F G2&8>E8E8<G8 F4.>D4DD<G4",
+      "T108 L16 @ENV1{127} @VIB1{60,20,25} Q88 V112 @0 @ENV1 @VIB1 O3C8>CR<C8>CR<C8>CR<C8>CR [O2A#8>A#R<A#8>A#R<A#8>A#R<A#8>A#RC8>CR<C8>CR<C8>CR<C8>CR]3 O2A#8>A#R<A#8>A#R<B8>BR<B>B<B8",
+      "T108 L16 @ENV1{0,0,127,60,102,10,0} Q88 V32 @2 @ENV1 @VIB0 O4G8.F8.E8G4G4 >D4.<F>FD4.<A#F G8.F8.E8E2 F4&16>F<A#F>D2 <G8.F8.E8G4G4 >D4.<F>FD4.<A#F G2&8>E8E8<G8 F4.>D4DD<G8."
+    ],
+    "loop": true,
+    "source": {
+      "preset": 0,
+      "transp": 0,
+      "instr": 0,
+      "seed": 1,
+      "pyxel_version": "2.9.9"
+    }
+  },
+  "play_calm": {
+    "mml": [
+      "T104 L8 @ENV1{0,0,127,15,13,20,0} Q88 V96 @1 @ENV1 @VIB0 O4EAA2. [G#4.]2>D4 <G8.>E8.GC2 GEC2. <EAA2. [G#4.]2>D4 D1 C#4E4C#4.<G",
+      "T104 L16 @ENV1{127} @VIB1{60,20,25} Q94 V112 @0 @ENV1 @VIB1 O3FFR4FFR4<F4 >EER4EER4<E4 >AAR4AAR4<A4 O4CCR4CCR4<C4 FFR4FFR4<F4 >EER4EER4<E4 >AAR4AAR4<A4 >AAR4AAR4AA<A8",
+      "T104 L8 @ENV1{0,0,127,15,13,20,0} Q88 V32 @1 @ENV1 @VIB0 O4EAA2. [G#4.]2>D4 <G8.>E8.GC2 GEC2. <EAA2. [G#4.]2>D4 D1 C#4E4C#4.<G16"
+    ],
+    "loop": true,
+    "layer_group": "play",
+    "source": {
+      "preset": 3,
+      "transp": 0,
+      "instr": 0,
+      "seed": 7,
+      "pyxel_version": "2.9.9"
+    }
+  },
+  "play_replay": {
+    "mml": [
+      "T104 L8 @ENV1{0,0,127,15,13,20,0} Q88 V96 @1 @ENV1 @VIB0 O4EAA2. [G#4.]2>D4 <G8.>E8.GC2 GEC2. <EAA2. [G#4.]2>D4 D1 C#4E4C#4.<G",
+      "T104 L16 @ENV1{127} @VIB1{60,20,25} Q94 V112 @0 @ENV1 @VIB1 O3FFR4FFR4<F4 >EER4EER4<E4 >AAR4AAR4<A4 O4CCR4CCR4<C4 FFR4FFR4<F4 >EER4EER4<E4 >AAR4AAR4<A4 >AAR4AAR4AA<A8",
+      "T104 L16 @ENV1{0,0,127,12,0} @ENV2{127,8,0} @ENV3{38,10,0} Q94 V80 @3 @ENV1 @VIB0 @ENV2 O5C4.<C4. @ENV3 O6A#A#A#8 [@ENV2 <C4.<C4. @ENV3 O6A#A#A#8]2 @ENV2 <C4.<C4. @ENV3 O6A#A# @ENV2 <C8 <C4.>C4. @ENV3 >A#A#A#8 [@ENV2 O4C4.>C4. @ENV3 >A#A#A#8]2 @ENV2 O4C4.>C4. @ENV3 >A#A# @ENV2 O4C8"
+    ],
+    "loop": true,
+    "layer_group": "play",
+    "source": {
+      "preset": 3,
+      "transp": 0,
+      "instr": 1,
+      "seed": 7,
+      "pyxel_version": "2.9.9"
+    }
+  },
+  "clear_sting": {
+    "mml": [
+      "T104 L8 @ENV1{0,0,127,15,13,20,0} Q88 V96 @1 @ENV1 @VIB0 O4 E A >C# E A2",
+      "T104 L8 @ENV1{127} @VIB1{60,20,25} Q94 V112 @0 @ENV1 @VIB1 O3 E2 A2",
+      "T104 L8 @ENV1{0,0,127,15,13,20,0} Q88 V40 @1 @ENV1 @VIB0 O4 C#4 E4 C#2"
+    ],
+    "loop": false,
+    "source": {
+      "preset": null,
+      "transp": null,
+      "instr": null,
+      "seed": null,
+      "pyxel_version": "2.9.9",
+      "hand_written": true
+    }
+  },
+  "final": {
+    "mml": [
+      "T112 L8 @ENV1{0,0,127,60,102,10,0} Q88 V96 @2 @ENV1 @VIB0 O5E1 D<BG2. R1 >D4.<B4.B4 >E1 D<BG2. R1 B8.>D8.GD2",
+      "T112 L16 @ENV1{127} @VIB1{60,20,25} Q88 V112 @0 @ENV1 @VIB1 O3A4.A4.R8AA G4.G4.R8GG F4.F4.R8FF G4.G4.R8GG A4.A4.R8AA G4.G4.R8GG F4.F4.R8FF G4.G4.G#G#8.",
+      "T112 L4 @ENV1{0,0,127,40,25,10,0} Q94 V64 @2 @ENV1 @VIB0 O5C<CCE B8G8R<B>D <A>C<A>C B<B8>G4.G >C1 <B8G8R2. R1 G8.B8.>D8<B<B"
+    ],
+    "loop": true,
+    "source": {
+      "preset": 4,
+      "transp": 0,
+      "instr": 2,
+      "seed": 3,
+      "pyxel_version": "2.9.9"
+    }
+  }
+}

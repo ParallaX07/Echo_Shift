@@ -28,15 +28,18 @@ class FakePlayer:
         self.Sound = lambda: SimpleNamespace(mml=lambda code: None)
         self.channels = [SimpleNamespace(gain=0.125) for _ in range(4)]
         self.played, self.stopped, self.busy = [], [], True
+        self.starts = []  # the sec each play() began at
+        self.position = (0, 0.0)  # what play_pos reports while busy
 
-    def play(self, channel, sound, loop=False, **kwargs):
+    def play(self, channel, sound, loop=False, sec=0.0, **kwargs):
         self.played.append((channel, sound, loop))
+        self.starts.append(sec)
 
     def stop(self, channel=None):
         self.stopped.append(channel)
 
     def play_pos(self, channel):
-        return (0, 0.0) if self.busy else None
+        return self.position if self.busy else None
 
 
 def folder(tmp_path, sfx=None, music=None):
@@ -245,6 +248,81 @@ def test_absent_stand_ins(tmp_path):
     player.played.clear()
     sound.play_music("play_replay")  # no replay variant: keep the calm track
     assert sound.current == "play_calm" and len(player.played) == 3
+
+
+def layered(group="play"):
+    """Calm and replay tracks that are layers of one piece, plus an unrelated one."""
+    return {
+        "play_calm": {**track(), "layer_group": group},
+        "play_replay": {**track(), "layer_group": group},
+        "title": track(),
+    }
+
+
+def test_layer_swap_starts_at_the_playing_position(tmp_path):
+    sound, player = make(tmp_path, music=layered())
+    sound.play_music("play_calm")
+    assert player.starts == [0.0] * 3
+    player.played.clear()
+    player.starts.clear()
+    player.position = (0, 7.25)
+    sound.play_music("play_replay")
+    assert [ch for ch, *_ in player.played] == [0, 1, 2]
+    assert player.starts == [7.25] * 3
+    player.starts.clear()
+    player.position = (0, 3.5)
+    sound.play_music("play_calm")  # and back again when the replay ends
+    assert player.starts == [3.5] * 3
+
+
+def test_other_groups_and_ungrouped_tracks_start_at_zero(tmp_path):
+    music = {**layered(), "final": {**track(), "layer_group": "end"}}
+    sound, player = make(tmp_path, music=music)
+    player.position = (0, 5.0)
+    for first, second in (
+        ("play_calm", "final"),  # different group
+        ("play_calm", "title"),  # no group on the new track
+        ("title", "play_replay"),  # no group on the old track
+    ):
+        sound.play_music(first)
+        player.starts.clear()
+        sound.play_music(second)
+        assert player.starts == [0.0] * 3, (first, second)
+
+
+def test_layer_swap_without_a_position_starts_at_zero(tmp_path):
+    sound, player = make(tmp_path, music=layered())
+    sound.play_music("play_calm")
+    player.starts.clear()
+    player.busy = False  # the old track has stopped, so there is no position
+    sound.play_music("play_replay")
+    assert player.starts == [0.0] * 3
+    player.busy, player.position = True, None
+    player.starts.clear()
+    sound.play_music("play_calm")
+    assert player.starts == [0.0] * 3
+
+
+def test_nothing_playing_yet_starts_at_zero(tmp_path):
+    sound, player = make(tmp_path, music=layered())
+    player.position = (0, 4.0)
+    sound.play_music("play_replay")
+    assert player.starts == [0.0] * 3
+
+
+def test_screen_change_swaps_layers_through_sync(tmp_path):
+    sound, player = make(tmp_path, music=layered())
+    sound.sync_music("play_calm")
+    player.starts.clear()
+    player.position = (0, 9.0)
+    sound.sync_music("play_replay")
+    assert player.starts == [9.0] * 3
+
+
+def test_a_layer_group_must_be_text(tmp_path):
+    music = {"play_calm": {**track(), "layer_group": 3}}
+    sound, _ = make(tmp_path, music=music)
+    assert sound.music["play_calm"].group is None
 
 
 def test_sting_is_followed_by_title_music(tmp_path):

@@ -134,6 +134,7 @@ def _diff(prev: State, new: State) -> str | None:
 class Track:
     sounds: tuple
     loop: bool
+    group: str | None = None  # tracks sharing a group are layers of one piece
 
 
 class Audio:
@@ -192,7 +193,11 @@ class Audio:
             try:
                 codes = entry["mml"][: len(MUSIC_CHANNELS)]
                 sounds = tuple(self.build(code) for code in codes)
-                self.music[name] = Track(sounds, bool(entry.get("loop", True)))
+                group = entry.get("layer_group")
+                loop = bool(entry.get("loop", True))
+                self.music[name] = Track(
+                    sounds, loop, group if isinstance(group, str) else None
+                )
             except Exception as error:  # noqa: BLE001 - skip one bad track
                 self.warn(f"track {name}", error)
 
@@ -212,20 +217,32 @@ class Audio:
             )
 
     def play_music(self, track_id: str | None) -> None:
-        """Cut to a track at once; an unknown id (or None) just stops the music."""
-        self.current = track_id
-        self.guard(self.start_music, track_id)
+        """Cut to a track at once; an unknown id (or None) just stops the music.
 
-    def start_music(self, track_id: str | None) -> None:
-        for channel in MUSIC_CHANNELS:
-            self.player.stop(channel)
+        A track in the same layer group as the one playing takes over at its
+        position instead of from the top.
+        """
+        previous, self.current = self.current, track_id
+        self.guard(self.start_music, track_id, previous)
+
+    def start_music(self, track_id: str | None, previous: str | None = None) -> None:
         if track_id not in self.music and track_id in FALLBACK:
             self.current = track_id = FALLBACK[track_id]
         track = self.music.get(track_id)
+        sec = self.seam(self.music.get(previous), track)
+        for channel in MUSIC_CHANNELS:
+            self.player.stop(channel)
         if track is None:
             return
         for channel, sound in zip(MUSIC_CHANNELS, track.sounds, strict=False):
-            self.player.play(channel, sound, loop=track.loop)
+            self.player.play(channel, sound, sec=sec, loop=track.loop)
+
+    def seam(self, old: Track | None, new: Track | None) -> float:
+        """Where the new track starts: the old one's position when they are layers."""
+        if old is None or new is None or old.group is None or old.group != new.group:
+            return 0.0
+        position = self.player.play_pos(MUSIC_CHANNELS[0])
+        return 0.0 if position is None else float(position[1])
 
     def sync_music(self, wanted: str | None) -> None:
         """Switch when the screen's track changes; follow a finished one."""
