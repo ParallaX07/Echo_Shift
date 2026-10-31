@@ -36,6 +36,7 @@ def test_round_trip_keeps_everything_and_writes_the_version(tmp_path):
         unlocked=3,
         goals={"1": {"turns": True, "recorded": False}},
         settings=progress.Settings(3, 0, True, True, True, True, "large"),
+        bindings={"wait": ["KEY_X"]},
     )
     progress.save(saved, tmp_path)
     assert json.loads((tmp_path / "progress.json").read_text()) == {
@@ -50,9 +51,31 @@ def test_round_trip_keeps_everything_and_writes_the_version(tmp_path):
             "reduce_flashing": True,
             "text_size": "large",
         },
+        "bindings": {"wait": ["KEY_X"]},
         "version": 2,
     }
     assert progress.load(3, tmp_path) == saved
+
+
+def test_bindings_load_leniently_and_older_saves_lack_them(save):
+    assert progress.Progress().bindings == {}
+    assert save(json.dumps({"unlocked": 2})).bindings == {}
+    good = {"wait": ["KEY_X"], "undo": ["KEY_U", "KEY_BACKSPACE"]}
+    assert save(json.dumps({"bindings": good})).bindings == good
+    mixed = {
+        "wait": ["KEY_X"],
+        "teleport": ["KEY_Q"],  # no such action
+        "hint": ["KEY_NOPE"],  # no such key
+        "mute": ["KEY_F11"],  # fixed key
+        "retry": "KEY_V",  # wrong shape
+        "guide": ["KEY_W"],  # menus use W
+    }
+    loaded = save(json.dumps({"unlocked": 2, "bindings": mixed}))
+    assert loaded.bindings == {"wait": ["KEY_X"]} and loaded.unlocked == 2
+    for junk in ([], "x", 3, None, {"wait": 7}):
+        assert save(json.dumps({"bindings": junk})).bindings == {}
+    clash = {"wait": ["KEY_X"], "undo": ["KEY_X"]}
+    assert save(json.dumps({"bindings": clash})).bindings == {}
 
 
 def test_text_size_defaults_to_normal_and_rejects_anything_else(save):

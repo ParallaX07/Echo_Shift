@@ -10,6 +10,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from echo_shift.paths import user_data_dir
+from echo_shift.ui import controls
 from echo_shift.ui.layout import TEXT_SIZES
 
 logger = logging.getLogger(__name__)
@@ -39,6 +40,7 @@ class Progress:
     unlocked: int = 1
     goals: dict[str, dict[str, bool]] = field(default_factory=dict)
     settings: Settings = field(default_factory=Settings)
+    bindings: dict[str, list[str]] = field(default_factory=dict)
     version: int = VERSION
 
 
@@ -79,6 +81,10 @@ def _settings(value: object) -> Settings:
     if value.get("text_size") in TEXT_SIZES:
         settings.text_size = value["text_size"]
     return settings
+
+
+def _bindings(value: object) -> dict[str, list[str]]:
+    return {i: list(keys) for i, keys in controls.clean_overrides(value).items()}
 
 
 def _read(path: Path) -> dict | None:
@@ -145,6 +151,7 @@ def load(level_count: int, directory: Path | None = None) -> Progress:
         unlocked=max(1, min(unlocked, level_count)) if _int(unlocked) else 1,
         goals=_goals(data.get("goals")),
         settings=_settings(data.get("settings")),
+        bindings=_bindings(data.get("bindings")),
     )
 
 

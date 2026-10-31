@@ -124,8 +124,10 @@ SETTINGS_ITEMS = (
     "text_size",
     "crt",
     "fullscreen",
+    "controls",
     "close",
 )
+CONTROLS_ROWS = (*controls.REBINDABLE, "reset", "close")
 ICON_SPRITE = "player_idle_0"
 ICON_SIZE = 32
 ICON_SCALE = 2
@@ -198,6 +200,7 @@ class Game:
         (user_data_dir() / "startup.log").write_text("Echo Shift started\n")
         self.atlas = Atlas()
         self.progress = progress.load(LEVEL_COUNT)
+        self.progress.bindings = self.store_bindings(self.progress.bindings)
         self.layout = self.fit_layout(*self.windowed_size)
         self.save_failed = False
         self.apply_screen_mode()
@@ -227,6 +230,11 @@ class Game:
         self.guide_page = 0
         self.settings_open = False
         self.settings_index = 0
+        self.controls_open = False
+        self.controls_index = 0
+        self.capture = None
+        self.rebind_note = ""
+        self.rebind_error = False
         self.intro_frames = 0
         self.intro_seen = set()
         self.message_error = False
@@ -302,6 +310,8 @@ class Game:
         )
         self.guide_page = 0
         self.settings_open = False
+        self.controls_open = False
+        self.capture = None
         self.modal_stack = []
         self.release_controls = False
         self.hints = load_hints(data.get("hints"))
@@ -422,9 +432,10 @@ class Game:
         only: tuple[str, ...] | None = None,
     ) -> bool:
         kwargs = {"hold": REPEAT_HOLD, "repeat": REPEAT_RATE} if repeat else {}
+        names = self.input_names(action_id) if only is None else only
         return any(
             pyxel.btnp(getattr(pyxel, name), **kwargs)
-            for name in only or self.input_names(action_id)
+            for name in names
             if hasattr(pyxel, name)
         )
 
@@ -692,6 +703,8 @@ class Game:
                 self.modal,
                 self.paused,
                 self.settings_open,
+                self.controls_open,
+                self.capture,
                 self.console,
                 self.failure is not None,
                 astuple(self.progress.settings),
@@ -704,6 +717,7 @@ class Game:
                 self.level_cursor,
                 self.pause_index,
                 self.settings_index,
+                self.controls_index,
                 self.selection,
                 self.guide_page,
             ),
@@ -754,6 +768,9 @@ class Game:
             return
         self.message_frames = max(0, self.message_frames - 1)
         self.flash = max(0, self.flash - 1)
+        if self.capture is not None:
+            self.capture_input()
+            return
         if self.pressed("mute"):
             self.toggle_mute()
         if self.mode in ("title", "levels"):
@@ -1018,6 +1035,9 @@ class Game:
         return None
 
     def settings_input(self) -> None:
+        if self.controls_open:
+            self.controls_input()
+            return
         item = SETTINGS_ITEMS[self.settings_index]
         clicked = self.settings_click()
         if self.pressed("close") or self.pressed("pause"):
@@ -1027,6 +1047,8 @@ class Game:
             self.settings_index = SETTINGS_ITEMS.index(item)
             if item == "close":
                 self.settings_open = False
+            elif item == "controls":
+                self.open_controls()
             else:
                 self.change_setting(item, side)
         elif self.pressed("row_prev"):
@@ -1040,8 +1062,80 @@ class Game:
         elif self.pressed("confirm"):
             if item == "close":
                 self.settings_open = False
+            elif item == "controls":
+                self.open_controls()
             else:
                 self.change_setting(item, 1, wrap=True)
+
+    def store_bindings(self, saved: dict[str, list[str]]) -> dict[str, list[str]]:
+        """Make saved bindings live; the cleaned set is what the save keeps."""
+        controls.apply_overrides(saved)
+        return {i: list(keys) for i, keys in controls.overrides().items()}
+
+    def open_controls(self) -> None:
+        self.controls_open = True
+        self.controls_index = 0
+        self.capture = None
+        self.rebind_note = ""
+        self.rebind_error = False
+
+    def close_controls(self) -> None:
+        self.controls_open = False
+        self.rebind_note = ""
+
+    def move_controls_row(self, step: int) -> None:
+        self.controls_index = (self.controls_index + step) % len(CONTROLS_ROWS)
+        self.rebind_note = ""
+
+    def controls_click(self) -> str | None:
+        for rect, key in self.ui_hits:
+            if key.startswith("row:bind:") and self.menu_click(rect):
+                return key.removeprefix("row:bind:")
+        return None
+
+    def controls_input(self) -> None:
+        """The Controls page: pick an action, press its new key, or reset."""
+        row = CONTROLS_ROWS[self.controls_index]
+        clicked = self.controls_click()
+        if self.pressed("close") or self.pressed("pause"):
+            self.close_controls()
+        elif clicked is not None or self.pressed("confirm"):
+            row = clicked or row
+            self.controls_index = CONTROLS_ROWS.index(row)
+            if row == "close":
+                self.close_controls()
+            elif row == "reset":
+                controls.reset_bindings()
+                self.rebind_note = "Controls are back to the defaults"
+                self.rebind_error = False
+                self.save_bindings()
+            else:
+                self.capture = row
+                self.rebind_note = ""
+        elif self.pressed("row_prev"):
+            self.move_controls_row(-1)
+        elif self.pressed("row_next"):
+            self.move_controls_row(1)
+
+    def capture_input(self) -> None:
+        """Wait for the key that goes on the chosen action; Esc or a click cancels."""
+        cancel = (controls.CANCEL_KEY, "MOUSE_BUTTON_LEFT", controls.RIGHT_CLICK)
+        if self.any_down((*cancel, *controls.pad_names("close"))):
+            self.capture = None
+            return
+        for name in controls.BINDABLE_KEYS:
+            if self.any_down((name,)):
+                result = controls.rebind(self.capture, name)
+                self.rebind_note = controls.message(result)
+                self.rebind_error = not result.changed
+                self.capture = None
+                if result.changed:
+                    self.save_bindings()
+                return
+
+    def save_bindings(self) -> None:
+        self.progress.bindings = self.store_bindings(controls.overrides())
+        self.save_progress()
 
     def failure_input(self) -> None:
         if self.release_controls:
@@ -1216,7 +1310,9 @@ class Game:
             self.perform("retry")
         elif self.pressed("console"):
             self.perform("console")
-        elif self.pressed("echo", only=controls.BINDINGS["echo"].hidden):
+        elif controls.BINDINGS["echo"].hidden and self.pressed(
+            "echo", only=controls.BINDINGS["echo"].hidden
+        ):
             self.perform("echo", alias=True)
         elif self.pressed("echo"):
             self.perform("echo")
@@ -2180,7 +2276,11 @@ class Game:
                 hot = len(self.choice_hits) == 1 or self.menu_hit(rect)
             if kind == "text":
                 accent = (
-                    8 if line.startswith("OVER BUDGET") else 13 if index in dim else 7
+                    8
+                    if getattr(line, "error", False) or line.startswith("OVER BUDGET")
+                    else 13
+                    if index in dim
+                    else 7
                 )
                 self.wrapped(x + pad, line_top, line, inner, accent, scale)
             else:
@@ -3017,6 +3117,9 @@ class Game:
         )
 
     def draw_settings(self) -> None:
+        if self.controls_open:
+            self.draw_controls()
+            return
         keys = {action.id: action for action in self.actions()}
         lines = []
         for index, item in enumerate(SETTINGS_ITEMS):
@@ -3027,7 +3130,7 @@ class Game:
                     "",
                     index == self.settings_index,
                     True,
-                    "" if item == "close" else self.settings_value(item),
+                    "" if item in ("close", "controls") else self.settings_value(item),
                 )
             )
         self.draw_panel(
@@ -3039,6 +3142,59 @@ class Game:
             ),
             rows={i: "setting:" + item for i, item in enumerate(SETTINGS_ITEMS)},
         )
+
+    def controls_window(self) -> tuple[int, int]:
+        """The slice of Controls page rows that fits the room: (first, last + 1)."""
+        pitch = self.line_height(1) + 2 * self.row_inset(1) + 2
+        pad = max(18, self.layout.cell // 4)
+        _, _, card, _ = self.layout.overlay()
+        note = self.rebind_note or controls.fixed_note()
+        wrap = self.wrapped_height(note, card - 2 * pad, 1) - self.line_height(1)
+        chrome = 88 + 2 * pad + max(0, wrap)  # title, note, legend, padding
+        room = (self.layout.room_h - 16 - chrome) // pitch
+        total = len(CONTROLS_ROWS)
+        if room >= total:
+            return 0, total
+        rows = max(5, room - 2)  # two lines are kept for the "more" marks
+        first = max(0, min(total - rows, self.controls_index - rows // 2))
+        return first, first + rows
+
+    def draw_controls(self) -> None:
+        keys = list(self.actions())
+        first, last = self.controls_window()
+        lines, hits = [], {}
+        if first:
+            lines.append("More above")
+        for index in range(first, last):
+            row = CONTROLS_ROWS[index]
+            if row == "reset":
+                label, value = "Reset to defaults", ""
+            elif row == "close":
+                label, value = controls.find(keys, "close").label, ""
+            else:
+                label = controls.BINDINGS[row].label
+                value = (
+                    "Press a key"
+                    if self.capture == row
+                    else " / ".join(controls.key_caps(row))
+                )
+            hits[len(lines)] = "bind:" + row
+            lines.append(
+                panel.menu("", label, "", index == self.controls_index, True, value)
+            )
+        if last < len(CONTROLS_ROWS):
+            lines.append("More below")
+        lines.append(
+            panel.Line(self.rebind_note, error=self.rebind_error)
+            if self.rebind_note
+            else controls.fixed_note()
+        )
+        if self.capture is not None:
+            pairs = [(controls.key_cap(controls.CANCEL_KEY), "Cancel")]
+        else:
+            pairs = controls.legend_pairs(keys, ("row_prev", "row_next", "close"))
+            pairs.insert(2, (controls.cap("confirm", "settings"), "Rebind"))
+        self.draw_panel("CONTROLS", lines, panel.keys(pairs), rows=hits, gap_units=6)
 
     def draw_guide(self) -> None:
         page = guide.PAGE_IDS[self.guide_page]

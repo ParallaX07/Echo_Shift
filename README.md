@@ -99,6 +99,11 @@ Delete `progress.json` and `progress.bak.json` to lock all chambers again.
 | M | Toggle mute |
 | F11 / Alt+Enter | Toggle fullscreen |
 
+Keys can be rebound in Settings > Controls (pick an action, then press the new
+key; a key another action holds is swapped, never shared; reset restores these
+defaults). Esc, F11, Alt combinations, the arrow keys and the menu keys stay
+fixed, and the bindings are saved with your progress.
+
 A gamepad plays the whole game too (the first connected pad; the sticks are
 not used):
 

@@ -9,10 +9,12 @@ from echo_shift.ui import app, controls, cuedraw, progress, telemetry
 
 @pytest.fixture(autouse=True)
 def keyboard_labels():
-    """Labels follow the last input device, a process-wide setting: reset it."""
+    """Labels follow the last input device and the live key table is process-wide: reset both."""
     controls.set_device("keys")
+    controls.reset_bindings()
     yield
     controls.set_device("keys")
+    controls.reset_bindings()
 
 
 @pytest.fixture

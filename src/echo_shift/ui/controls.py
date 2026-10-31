@@ -5,7 +5,8 @@ module, so what the screen says always matches what input handling accepts.
 """
 
 import re
-from dataclasses import dataclass
+import string
+from dataclasses import dataclass, replace
 
 from echo_shift.engine.model import Phase, State
 from echo_shift.ui import story
@@ -63,7 +64,7 @@ def _binding(
     )
 
 
-BINDINGS: dict[str, Binding] = dict(
+DEFAULTS: dict[str, Binding] = dict(
     (
         _binding("move_up", "W UP", "W", "Move up", pad="DPAD_UP", pad_cap="D-pad Up"),
         _binding(
@@ -191,6 +192,9 @@ BINDINGS: dict[str, Binding] = dict(
     )
 )
 
+# The live table: the defaults plus whatever the player rebound (see "rebinding").
+BINDINGS: dict[str, Binding] = dict(DEFAULTS)
+
 SCOPES: dict[str, tuple[str, ...]] = {
     "title": ("confirm", "mute", "fullscreen"),
     "levels": ("nav_prev", "nav_next", "confirm", "close", "mute", "fullscreen"),
@@ -255,6 +259,7 @@ SCOPES: dict[str, tuple[str, ...]] = {
         "text_size",
         "crt",
         "fullscreen",
+        "controls",
         "close",
     ),
     "failure": ("undo", "retry", "restart", "mute", "fullscreen"),
@@ -362,6 +367,296 @@ def gameplay_pad_names() -> tuple[str, ...]:
         for name in pad_names(action_id, scope)
     ]
     return tuple(dict.fromkeys(names))
+
+
+# ---- rebinding -------------------------------------------------------------------
+#
+# `DEFAULTS` is the factory table and `BINDINGS` the live one: the defaults with
+# the player's choices laid over them. A choice replaces the keys of one action;
+# Esc, F11, Alt, the arrow keys of the moves and all menu navigation never move.
+# Two actions that are active in the same context never share a key.
+
+REBINDABLE = (
+    "move_up",
+    "move_down",
+    "move_left",
+    "move_right",
+    "wait",
+    "echo",
+    "console",
+    "undo",
+    "retry",
+    "restart",
+    "preview_prev",
+    "preview_next",
+    "hint",
+    "guide",
+    "pause",
+    "mute",
+)
+FIXED_KEYS = ("KEY_ESCAPE", "KEY_F11", *MODIFIER_KEYS)
+CANCEL_KEY = "KEY_ESCAPE"
+MAX_KEYS = 3
+BINDABLE_KEYS = _names(
+    " ".join(
+        [
+            *string.ascii_uppercase,
+            *string.digits,
+            *(f"F{n}" for n in range(1, 13)),
+            "SPACE RETURN TAB BACKSPACE DELETE INSERT HOME END PAGEUP PAGEDOWN",
+            "UP DOWN LEFT RIGHT LEFTBRACKET RIGHTBRACKET COMMA PERIOD SLASH",
+            "SEMICOLON QUOTE MINUS EQUALS BACKQUOTE BACKSLASH ESCAPE",
+        ]
+    )
+)
+_CAPS = {
+    "RETURN": "Enter",
+    "BACKSPACE": "Bksp",
+    "DELETE": "Del",
+    "INSERT": "Ins",
+    "PAGEUP": "PgUp",
+    "PAGEDOWN": "PgDn",
+    "ESCAPE": "Esc",
+    "LEFTBRACKET": "[",
+    "RIGHTBRACKET": "]",
+    "COMMA": ",",
+    "PERIOD": ".",
+    "SLASH": "/",
+    "SEMICOLON": ";",
+    "QUOTE": "'",
+    "MINUS": "-",
+    "EQUALS": "=",
+    "BACKQUOTE": "`",
+    "BACKSLASH": "\\",
+}
+# Keys that work in more contexts than the legend lists for them.
+ACTIVE: dict[str, tuple[str, ...]] = {
+    **SCOPES,
+    "console": SCOPES["console"] + ("restart", "retry"),
+    "guide": SCOPES["guide"] + ("restart",),
+    "log": SCOPES["log"] + ("restart",),
+    "lesson_choice": SCOPES["lesson_choice"] + ("restart",),
+    "settings": SCOPES["settings"] + ("pause",),
+}
+RESERVED_FOR = {
+    "nav_prev": "menu navigation",
+    "nav_next": "menu navigation",
+    "row_prev": "menu navigation",
+    "row_next": "menu navigation",
+    "value_down": "menu navigation",
+    "value_up": "menu navigation",
+    "confirm": "confirming",
+    "close": "closing menus",
+    "toggle": "switching circuits",
+    "apply": "applying power",
+    "free_play": "playing freely",
+    "levels": "chamber select",
+}
+
+_overrides: dict[str, tuple[str, ...]] = {}
+
+
+@dataclass(frozen=True)
+class Result:
+    """What a rebind did: applied, swapped with `other`, or refused (`reason`)."""
+
+    status: str
+    action: str = ""
+    key: str = ""
+    other: str = ""
+    previous: str = ""
+    reason: str = ""
+
+    @property
+    def changed(self) -> bool:
+        return self.status != "refused"
+
+
+def key_cap(name: str) -> str:
+    """The text for a key on a cap: "W", "Enter", "[", "F5", "Up"."""
+    bare = name.removeprefix("KEY_")
+    if bare in _CAPS:
+        return _CAPS[bare]
+    return bare if len(bare) == 1 or re.fullmatch(r"F\d+", bare) else bare.capitalize()
+
+
+def fixed_keys(action_id: str) -> tuple[str, ...]:
+    """Keys of an action that a rebind leaves in place."""
+    if action_id not in REBINDABLE:
+        return key_names(action_id)
+    if action_id in MOVE_DELTAS:
+        return (DEFAULTS[action_id].keys[-1],)
+    return ("KEY_ESCAPE",) if action_id == "pause" else ()
+
+
+def _defaults_of(action_id: str) -> tuple[str, ...]:
+    binding = DEFAULTS[action_id]
+    fixed = fixed_keys(action_id)
+    return tuple(k for k in binding.keys + binding.hidden if k not in fixed)
+
+
+def _table(overrides: dict[str, tuple[str, ...]]) -> dict[str, Binding]:
+    table = dict(DEFAULTS)
+    for action_id, chosen in overrides.items():
+        binding, fixed = DEFAULTS[action_id], fixed_keys(action_id)
+        front = binding.keys[0] in fixed
+        hidden = tuple(k for k in chosen[1:] if k in binding.hidden)
+        shown = tuple(k for k in chosen if k not in hidden)
+        table[action_id] = replace(
+            binding,
+            keys=fixed + shown if front else shown + fixed,
+            hidden=hidden,
+            cap=binding.cap if front else key_cap(chosen[0]),
+        )
+    return table
+
+
+def _conflicts(table: dict[str, Binding]) -> list[tuple[str, str, str]]:
+    """(action, other action, key) for every key two actions share in a context."""
+    found = []
+    for ids in ACTIVE.values():
+        owners: dict[str, str] = {}
+        for action_id in ids:
+            binding = table[action_id]
+            for key in binding.keys + binding.hidden:
+                if key in FIXED_KEYS:
+                    continue  # Esc closes and pauses alike; it never moves
+                other = owners.setdefault(key, action_id)
+                if other != action_id and (other, action_id, key) not in found:
+                    found.append((other, action_id, key))
+    return found
+
+
+def _shares_context(a: str, b: str) -> bool:
+    return any(a in ids and b in ids for ids in ACTIVE.values())
+
+
+def _replaceable(action_id: str) -> tuple[str, ...]:
+    return _overrides.get(action_id) or _defaults_of(action_id)
+
+
+def _label(action_id: str) -> str:
+    return RESERVED_FOR.get(action_id) or DEFAULTS[action_id].label.lower()
+
+
+def _refuse(action_id: str, key: str, reason: str) -> Result:
+    return Result("refused", action_id, key, reason=reason)
+
+
+def rebind(action_id: str, key: str) -> Result:
+    """Put `key` on an action. A key another action holds in a shared context
+    moves to that action in exchange for this action's old key; a fixed key, an
+    unusable key or a swap that would clash somewhere else is refused."""
+    if action_id not in REBINDABLE or key not in BINDABLE_KEYS:
+        return _refuse(action_id, key, "That key cannot be used")
+    name = key_cap(key)
+    if key in FIXED_KEYS:
+        return _refuse(action_id, key, f"{name} is reserved")
+    if key in fixed_keys(action_id):
+        return _refuse(action_id, key, f"{name} always moves this way")
+    holders = [
+        i
+        for i in BINDINGS
+        if i != action_id and key in key_names(i) and _shares_context(i, action_id)
+    ]
+    for holder in holders:
+        if holder not in REBINDABLE or key in fixed_keys(holder):
+            reason = f"{name} is reserved for {_label(holder)}"
+            return _refuse(action_id, key, reason)
+    if len(holders) > 1:
+        names = " and ".join(BINDINGS[i].label for i in holders)
+        return _refuse(action_id, key, f"{name} is used by {names}")
+    old = _replaceable(action_id)
+    trial = {**_overrides, action_id: (key,)}
+    other = previous = ""
+    if holders:
+        other, previous = holders[0], old[0]
+        swapped = (previous if k == key else k for k in _replaceable(other))
+        trial[other] = tuple(dict.fromkeys(swapped))
+    if _conflicts(_table(trial)):
+        reason = f"{key_cap(previous)} cannot go on {BINDINGS[other].label}"
+        return _refuse(action_id, key, reason)
+    _overrides.clear()
+    _overrides.update(trial)
+    BINDINGS.update(_table(_overrides))
+    return Result("swapped" if holders else "applied", action_id, key, other, previous)
+
+
+def message(result: Result) -> str:
+    """One line telling the player what a rebind did."""
+    label = BINDINGS[result.action].label if result.action in BINDINGS else ""
+    if result.status == "refused":
+        return f"{label}: {result.reason}" if label else result.reason
+    line = f"{key_cap(result.key)} now on {label}"
+    if result.status == "swapped":
+        line += f"; {BINDINGS[result.other].label} took {key_cap(result.previous)}"
+    return line
+
+
+def fixed_note() -> str:
+    """What the Controls page says never changes."""
+    return (
+        f"{key_cap(CANCEL_KEY)} always pauses and goes back; {key_cap('KEY_F11')}, "
+        "the arrow keys and menu keys keep their jobs"
+    )
+
+
+def reset_bindings() -> None:
+    """Back to the factory table."""
+    _overrides.clear()
+    BINDINGS.update(DEFAULTS)
+
+
+def overrides() -> dict[str, tuple[str, ...]]:
+    """What the player changed: the replaced keys of each action (for saving)."""
+    return dict(_overrides)
+
+
+def clean_overrides(mapping: object) -> dict[str, tuple[str, ...]]:
+    """The usable part of a saved mapping: unknown actions, bad key names, fixed
+    keys and sets that put two actions on one key are dropped."""
+    if not isinstance(mapping, dict):
+        return {}
+    chosen: dict[str, tuple[str, ...]] = {}
+    for action_id in REBINDABLE:
+        keys = mapping.get(action_id)
+        if not isinstance(keys, (list, tuple)):
+            continue
+        if not (
+            0 < len(keys) <= MAX_KEYS
+            and len(set(keys)) == len(keys)
+            and all(
+                isinstance(k, str)
+                and k in BINDABLE_KEYS
+                and k not in FIXED_KEYS
+                and k not in fixed_keys(action_id)
+                for k in keys
+            )
+        ):
+            continue
+        chosen[action_id] = tuple(keys)
+    while clashes := _conflicts(_table(chosen)):
+        before = len(chosen)
+        for a, b, _ in clashes:
+            chosen.pop(a, None)
+            chosen.pop(b, None)
+        if len(chosen) == before:  # cannot happen: the defaults never clash
+            return {}
+    return chosen
+
+
+def apply_overrides(mapping: object) -> dict[str, tuple[str, ...]]:
+    """Make a saved mapping live (replacing any earlier one); returns what held."""
+    chosen = clean_overrides(mapping)
+    _overrides.clear()
+    _overrides.update(chosen)
+    BINDINGS.update(_table(_overrides))
+    return chosen
+
+
+def key_caps(action_id: str) -> list[str]:
+    """Every key cap that triggers an action, as the Controls page lists them."""
+    return list(dict.fromkeys(key_cap(k) for k in BINDINGS[action_id].keys))
 
 
 def scope_for(screen: str, modal: str | None) -> str:
@@ -582,13 +877,14 @@ def key_text(action_id: str) -> str:
     if action_id == "move":
         if pad_in_use():
             return "the D-pad"
-        caps = "".join(
+        caps = [
             BINDINGS[i].cap for i in ("move_up", "move_left", "move_down", "move_right")
-        )
-        return f"{caps} or the arrow keys"
+        ]
+        joined = "".join(caps) if all(len(c) == 1 for c in caps) else "/".join(caps)
+        return f"{joined} or the arrow keys"
     binding = BINDINGS[action_id]
     if action_id in MOVE_IDS and not (pad_in_use() and binding.pad):
-        arrow = binding.keys[-1].removeprefix("KEY_").capitalize()
+        arrow = key_cap(DEFAULTS[action_id].keys[-1])
         return f"{binding.cap} or {arrow}"
     return cap(action_id)
 
