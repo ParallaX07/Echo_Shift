@@ -1,6 +1,10 @@
 {
   "move": "T240 @0 V80 Q70 O3 L16 G",
+  "move_1": "T240 @0 V80 Q70 O3 L16 G+",
+  "move_2": "T240 @0 V80 Q70 O3 L16 F+",
   "wait": "T240 @0 V55 Q70 O4 L16 C R16 C",
+  "wait_1": "T240 @0 V55 Q70 O4 L16 D R16 D",
+  "wait_2": "T240 @0 V55 Q70 O3 L16 B R16 B",
   "reject": "T200 @ENV1{127,4,60,10,0} @3 V90 O1 L16 C @0 O2 E-",
   "power_on": "T260 @1 V45 Q85 O3 L16 C G >C",
   "power_off": "T260 @1 V45 Q85 O4 L16 C <G C",

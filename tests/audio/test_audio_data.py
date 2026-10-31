@@ -11,6 +11,10 @@ from tools.bake_music import tempo_of
 REQUIRED_SFX = (
     "move",
     "wait",
+    "move_1",
+    "move_2",
+    "wait_1",
+    "wait_2",
     "reject",
     "power_on",
     "power_off",

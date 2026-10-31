@@ -362,6 +362,186 @@ def test_volumes_and_mute_scale_the_channels(tmp_path):
     assert [channel.gain for channel in player.channels] == [audio.BASE_GAIN] * 4
 
 
+def music_gains(player):
+    return [channel.gain for channel in player.channels[:3]]
+
+
+def run_frames(sound, settings, frames):
+    for _ in range(frames):
+        sound.apply_settings(settings)
+
+
+def ducked_audio(tmp_path, **extra):
+    sound, player = make(tmp_path, sfx={"fail": "C", "zap": "C", "reject": "C"})
+    settings = progress.Settings(**extra)
+    sound.apply_settings(settings)
+    return sound, player, settings
+
+
+def test_duck_level_shape():
+    assert audio.duck_level(-1) == 1.0
+    assert audio.duck_level(0) < 1.0
+    assert audio.duck_level(audio.DUCK_DROP - 1) == audio.DUCK_FLOOR
+    assert audio.duck_level(audio.DUCK_DROP + audio.DUCK_HOLD - 1) == audio.DUCK_FLOOR
+    levels = [audio.duck_level(age) for age in range(audio.DUCK_FRAMES)]
+    assert min(levels) == audio.DUCK_FLOOR == 0.4
+    fall = levels[: audio.DUCK_DROP]
+    assert fall == sorted(fall, reverse=True)
+    rise = levels[audio.DUCK_DROP + audio.DUCK_HOLD :]
+    assert rise == sorted(rise) and rise[-1] < 1.0
+    assert audio.duck_level(audio.DUCK_FRAMES) == 1.0
+
+
+@pytest.mark.parametrize("effect", ["fail", "zap"])
+def test_fail_and_zap_duck_the_music_then_restore(tmp_path, effect):
+    sound, player, settings = ducked_audio(tmp_path)
+    sound.play_sfx(effect)
+    run_frames(sound, settings, audio.DUCK_DROP + 1)
+    assert music_gains(player) == [pytest.approx(audio.BASE_GAIN * 0.4)] * 3
+    assert player.channels[3].gain == audio.BASE_GAIN  # effects are never ducked
+    run_frames(sound, settings, audio.DUCK_FRAMES)
+    assert music_gains(player) == [audio.BASE_GAIN] * 3
+    assert sound.duck_age is None
+
+
+def test_the_music_returns_gradually(tmp_path):
+    sound, player, settings = ducked_audio(tmp_path)
+    sound.play_sfx("fail")
+    seen = []
+    for _ in range(audio.DUCK_FRAMES):
+        sound.apply_settings(settings)
+        seen.append(player.channels[0].gain)
+    tail = seen[audio.DUCK_DROP + audio.DUCK_HOLD :]
+    assert tail == sorted(tail)
+    assert audio.BASE_GAIN * 0.4 < tail[len(tail) // 2] < audio.BASE_GAIN
+
+
+def test_other_effects_do_not_duck(tmp_path):
+    sound, player, settings = ducked_audio(tmp_path)
+    sound.play_sfx("reject")
+    run_frames(sound, settings, 5)
+    assert music_gains(player) == [audio.BASE_GAIN] * 3
+    sound.play_sfx(None)
+    run_frames(sound, settings, 5)
+    assert music_gains(player) == [audio.BASE_GAIN] * 3
+
+
+def test_a_ducked_effect_that_is_missing_does_not_duck(tmp_path):
+    sound, player = make(tmp_path, sfx={"move": "C"})
+    settings = progress.Settings()
+    sound.apply_settings(settings)
+    sound.play_sfx("fail")
+    run_frames(sound, settings, 5)
+    assert music_gains(player) == [audio.BASE_GAIN] * 3
+
+
+def test_muted_music_stays_silent_while_ducking(tmp_path):
+    sound, player, settings = ducked_audio(tmp_path, mute=True)
+    sound.play_sfx("fail")
+    for _ in range(audio.DUCK_FRAMES + 2):
+        sound.apply_settings(settings)
+        assert [channel.gain for channel in player.channels] == [0] * 4
+
+
+def test_the_dip_scales_with_the_music_volume(tmp_path):
+    sound, player, settings = ducked_audio(tmp_path, music_volume=3, sfx_volume=5)
+    full = audio.BASE_GAIN * 3 / progress.MAX_VOLUME
+    sound.play_sfx("zap")
+    run_frames(sound, settings, audio.DUCK_DROP + 1)
+    assert music_gains(player) == [pytest.approx(full * 0.4)] * 3
+    assert player.channels[3].gain == audio.BASE_GAIN * 5 / progress.MAX_VOLUME
+    run_frames(sound, settings, audio.DUCK_FRAMES)
+    assert music_gains(player) == [full] * 3
+
+
+def test_a_new_failure_restarts_the_dip_without_going_lower(tmp_path):
+    sound, player, settings = ducked_audio(tmp_path)
+    sound.play_sfx("fail")
+    run_frames(sound, settings, 50)  # well into the return
+    assert player.channels[0].gain > audio.BASE_GAIN * 0.4
+    sound.play_sfx("zap")
+    run_frames(sound, settings, audio.DUCK_DROP + 1)
+    assert music_gains(player) == [pytest.approx(audio.BASE_GAIN * 0.4)] * 3
+    low = min(channel.gain for channel in player.channels[:3])
+    run_frames(sound, settings, audio.DUCK_FRAMES - 10)
+    assert low == pytest.approx(audio.BASE_GAIN * 0.4)
+    run_frames(sound, settings, 10)
+    assert music_gains(player) == [audio.BASE_GAIN] * 3
+
+
+def test_a_settings_change_during_the_dip_takes_effect(tmp_path):
+    sound, player, settings = ducked_audio(tmp_path)
+    sound.play_sfx("fail")
+    run_frames(sound, settings, audio.DUCK_DROP + 1)
+    sound.apply_settings(progress.Settings(music_volume=0))
+    assert music_gains(player) == [0] * 3
+
+
+STEPS = dict.fromkeys(("move", "move_1", "move_2", "wait", "wait_1", "wait_2"), "C")
+
+
+def step_names(sound, player, base, count):
+    names = {id(value): name for name, value in sound.sfx.items()}
+    player.played.clear()
+    for _ in range(count):
+        sound.play_sfx(base)
+    return [names[id(value)] for _, value, _ in player.played]
+
+
+def distinct_steps(tmp_path):
+    return make(tmp_path, sfx=STEPS)
+
+
+def test_steps_rotate_in_a_fixed_order(tmp_path):
+    sound, player = distinct_steps(tmp_path)
+    assert step_names(sound, player, "move", 7) == [
+        "move",
+        "move_1",
+        "move_2",
+        "move",
+        "move_1",
+        "move_2",
+        "move",
+    ]
+    # each step sound keeps its own count
+    assert step_names(sound, player, "wait", 4) == ["wait", "wait_1", "wait_2", "wait"]
+    assert step_names(sound, player, "move", 2) == ["move_1", "move_2"]
+
+
+def test_the_rotation_is_the_same_for_every_fresh_instance(tmp_path):
+    runs = []
+    for sub in ("a", "b"):
+        (tmp_path / sub).mkdir()
+        sound, player = distinct_steps(tmp_path / sub)
+        runs.append(step_names(sound, player, "move", 5))
+    assert runs[0] == runs[1]
+
+
+def test_a_missing_variant_falls_back_to_the_base_sound(tmp_path):
+    sound, player = make(tmp_path, sfx={"move": "C", "move_1": "D"})
+    names = {id(value): name for name, value in sound.sfx.items()}
+    for _ in range(4):
+        sound.play_sfx("move")
+    assert [names[id(value)] for _, value, _ in player.played] == [
+        "move",
+        "move_1",
+        "move",
+        "move_1",
+    ]
+    only_base, player = make(tmp_path, sfx={"move": "C"})
+    only_base.play_sfx("move")
+    only_base.play_sfx("move")
+    assert [channel for channel, *_ in player.played] == [3, 3]
+
+
+def test_other_effects_never_rotate(tmp_path):
+    sound, player = make(tmp_path, sfx={"fail": "C", "fail_1": "D"})
+    names = {id(value): name for name, value in sound.sfx.items()}
+    sound.play_sfx("fail")
+    sound.play_sfx("fail")
+    assert {names[id(value)] for _, value, _ in player.played} == {"fail"}
+
+
 def test_a_failing_device_logs_once_and_goes_silent(tmp_path, base, caplog):
     sound, player = make(tmp_path)
 

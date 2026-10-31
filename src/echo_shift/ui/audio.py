@@ -16,6 +16,7 @@ from echo_shift.engine import lighting
 from echo_shift.engine.model import Phase, State
 from echo_shift.engine.turn import Failed, Rejected
 from echo_shift.paths import resource_path
+from echo_shift.ui.motion import ease_in_out, progress
 from echo_shift.ui.progress import MAX_VOLUME, Settings
 
 logger = logging.getLogger(__name__)
@@ -26,6 +27,34 @@ BASE_GAIN = 0.125  # Pyxel's default channel gain, used at full volume
 # When a track is absent (or finished), another one stands in or follows it.
 FALLBACK = {"clear_sting": "title", "play_replay": "play_calm"}
 FOLLOW = {"clear_sting": "title"}
+# Effects that dip the music so they cut through, and how the dip plays out.
+DUCKERS = frozenset({"fail", "zap"})
+DUCK_FLOOR = 0.4  # the music's share of its volume at the bottom of the dip
+DUCK_DROP = 4  # frames to fall to the floor
+DUCK_HOLD = 30  # frames spent there
+DUCK_FRAMES = 60  # the whole dip, at 60 frames per second
+# Steps rotate through slightly transposed copies, always in this order.
+STEP_VARIANTS = {
+    "move": ("move", "move_1", "move_2"),
+    "wait": ("wait", "wait_1", "wait_2"),
+}
+
+
+def duck_level(age: int) -> float:
+    """The music's share of its volume `age` frames after a ducking effect began.
+
+    A quick fall to `DUCK_FLOOR`, a hold, then an eased return; exactly 1.0 once
+    the dip is over (`DUCK_FRAMES`).
+    """
+    if age < 0 or age >= DUCK_FRAMES:
+        return 1.0
+    if age < DUCK_DROP:
+        return 1.0 - (1.0 - DUCK_FLOOR) * (age + 1) / DUCK_DROP
+    start = DUCK_DROP + DUCK_HOLD
+    if age < start:
+        return DUCK_FLOOR
+    back = ease_in_out(progress(age - start, DUCK_FRAMES - start))
+    return DUCK_FLOOR + (1.0 - DUCK_FLOOR) * back
 
 
 @dataclass(frozen=True)
@@ -149,6 +178,8 @@ class Audio:
         self.current: str | None = None  # the track id last asked for
         self.target: str | None = None  # the screen's track, to spot changes
         self.applied: tuple | None = None
+        self.duck_age: int | None = None  # frames into a dip, None when not ducked
+        self.steps: dict[str, int] = {}  # how many times each step sound has played
         folder = directory or resource_path("assets", "audio")
         self.guard(self.load, folder)
 
@@ -202,18 +233,31 @@ class Audio:
                 self.warn(f"track {name}", error)
 
     def apply_settings(self, settings: Settings) -> None:
-        """Set channel volumes from the settings; mute silences without stopping."""
-        key = (settings.music_volume, settings.sfx_volume, settings.mute)
+        """Set channel volumes from the settings; mute silences without stopping.
+
+        Called once a frame: it also advances the music dip, so the gains are set
+        again for every frame of it and once more when it ends.
+        """
+        duck = 1.0
+        if self.duck_age is not None:
+            duck = duck_level(self.duck_age)
+            self.duck_age += 1
+            if self.duck_age >= DUCK_FRAMES:
+                self.duck_age = None
+        key = (settings.music_volume, settings.sfx_volume, settings.mute, duck)
         if key == self.applied:
             return
         self.applied = key
         self.guard(self.set_gains, *key)
 
-    def set_gains(self, music: int, sfx: int, mute: bool) -> None:
+    def set_gains(self, music: int, sfx: int, mute: bool, duck: float = 1.0) -> None:
         for channel in range(SFX_CHANNEL + 1):
-            volume = music if channel in MUSIC_CHANNELS else sfx
+            music_channel = channel in MUSIC_CHANNELS
+            volume = music if music_channel else sfx
             self.player.channels[channel].gain = (
-                0.0 if mute else BASE_GAIN * volume / MAX_VOLUME
+                0.0
+                if mute
+                else BASE_GAIN * volume / MAX_VOLUME * (duck if music_channel else 1.0)
             )
 
     def play_music(self, track_id: str | None) -> None:
@@ -257,9 +301,22 @@ class Audio:
             self.play_music(FOLLOW[self.current])
 
     def play_sfx(self, sfx_id: str | None) -> None:
-        sound = self.sfx.get(sfx_id)
+        sound = self.sfx.get(self.variant(sfx_id))
+        if sound is None:
+            sound = self.sfx.get(sfx_id)
         if sound is not None:
             self.guard(self.player.play, SFX_CHANNEL, sound)
+        if sfx_id in DUCKERS and sound is not None:
+            self.duck_age = 0  # a new one restarts the dip rather than stacking
+
+    def variant(self, sfx_id: str | None) -> str | None:
+        """The next copy of a step sound in the fixed rotation (others unchanged)."""
+        copies = [name for name in STEP_VARIANTS.get(sfx_id, ()) if name in self.sfx]
+        if sfx_id not in copies:
+            return sfx_id
+        count = self.steps.get(sfx_id, 0)
+        self.steps[sfx_id] = count + 1
+        return copies[count % len(copies)]
 
     def on_transition(self, prev: State, result: object, new: State) -> str | None:
         """Play the effect for one step of the game and return its id."""
