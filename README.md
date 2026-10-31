@@ -342,7 +342,7 @@ drawn at render time with a palette remap, not with separate sprites.
 │   └── fonts/                  # bundled UI font and its licence
 ├── tools/
 │   ├── process_asset.py  validate_assets.py  contact_sheet.py  pack_atlas.py
-│   ├── solve.py                # solve chambers: difficulty table, goals, traces
+│   ├── solve.py                # solve chambers: difficulty table and stats, goals, traces
 │   ├── spike_process.py        # downscale filter comparison
 │   ├── stage_build.py          # stage build/app/ for packaging
 │   ├── build_appimage.py       # package a PyInstaller build as AppImage and tar.gz

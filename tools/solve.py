@@ -2,6 +2,7 @@
 
     uv run python tools/solve.py 3            report and shortest trace for chamber 3
     uv run python tools/solve.py --all        difficulty table for every chamber
+    uv run python tools/solve.py --stats      per chamber: turns, states searched, branching
     uv run python tools/solve.py 3 --write-goals   write levels/solutions/chamber_03.goals.json
 
 Exit status is 1 when a chamber is unsolvable, a search hits its cap (inconclusive)
@@ -138,6 +139,32 @@ def print_table(rows: list[tuple[int, Chamber, Report]]) -> None:
         print("  ".join(cell.ljust(widths[i]) for i, cell in enumerate(line)).rstrip())
 
 
+def print_stats(rows: list[tuple[int, Chamber, Report]]) -> None:
+    """One row per chamber, with nothing that varies from run to run.
+
+    `states` and `branching` describe the search for the fewest turns; see
+    `Report` for what they count.
+    """
+    lines = [("chamber", "idea", "turns", "recorded", "states", "branching")]
+    for number, chamber, report in rows:
+        if report.verdict is not Verdict.SOLVABLE:
+            lines.append((f"{number:02}", chamber.idea or "-", report.verdict.value))
+            continue
+        lines.append(
+            (
+                f"{number:02}",
+                chamber.idea or "-",
+                str(report.turns),
+                str(report.recorded),
+                str(report.states),
+                f"{report.branching:.2f}",
+            )
+        )
+    widths = [max(len(line[i]) for line in lines if i < len(line)) for i in range(6)]
+    for line in lines:
+        print("  ".join(cell.ljust(widths[i]) for i, cell in enumerate(line)).rstrip())
+
+
 def write_goals(number: int, report: Report) -> Path:
     path = LEVELS / "solutions" / f"chamber_{number:02}.goals.json"
     record = {"turns": list(report.trace), "recorded": list(report.recorded_trace)}
@@ -149,6 +176,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("chambers", nargs="*", type=int)
     parser.add_argument("--all", action="store_true", help="difficulty table")
+    parser.add_argument(
+        "--stats", action="store_true", help="fewest turns, states and branching"
+    )
     parser.add_argument("--max-states", type=int, default=DEFAULT_MAX_STATES)
     parser.add_argument("--max-seconds", type=float, default=None)
     parser.add_argument("--solution-cap", type=int, default=1000)
@@ -159,7 +189,11 @@ def main() -> int:
         "--write-goals", action="store_true", help="store the goal traces"
     )
     args = parser.parse_args()
-    numbers = chamber_numbers() if args.all else args.chambers
+    numbers = (
+        chamber_numbers()
+        if args.all or (args.stats and not args.chambers)
+        else args.chambers
+    )
     if not numbers:
         parser.error("name a chamber or pass --all")
     rows, problems = [], []
@@ -182,7 +216,9 @@ def main() -> int:
             problems.append(f"chamber {number:02}: {mismatch}")
         if args.write_goals:
             print(f"wrote {write_goals(number, report)}")
-    if args.all:
+    if args.stats:
+        print_stats(rows)
+    elif args.all:
         print_table(rows)
     else:
         for number, chamber, report in rows:

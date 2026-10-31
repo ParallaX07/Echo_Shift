@@ -319,6 +319,7 @@ class Outcome:
     solutions: int = 0  # distinct shortest solutions (counting runs only)
     capped: bool = False  # `solutions` is a lower bound
     states: int = 0
+    branching: float = 0.0  # see `Report.branching`
 
 
 GOAL = "goal"
@@ -595,6 +596,7 @@ class _Search:
         bound = self._toward_exit(start)
         heap = [(bound, bound, next(tie), 0, start)]
         best = None
+        expanded = successors = 0
         while heap:
             priority, _, _, cost, state = heapq.heappop(heap)
             if best is not None and priority >= best + count:
@@ -602,6 +604,8 @@ class _Search:
             key = self._key(state)
             if cost > dist[key]:
                 continue
+            children = set()
+            expanded += 1
             for child, step_cost, tokens, label, exited in self.edges(state):
                 total = cost + step_cost
                 ahead = 0 if exited else self._toward_exit(child)
@@ -610,6 +614,7 @@ class _Search:
                 ):
                     continue
                 target = GOAL if exited else self._key(child)
+                children.add(target)
                 known = dist.get(target)
                 if known is None or total < known:
                     dist[target] = total
@@ -625,13 +630,19 @@ class _Search:
                     entry = (total + ahead, ahead, next(tie), total, child)
                     heapq.heappush(heap, entry)
                 self.limits.check(len(dist))
+            successors += len(children)
+        branching = successors / expanded if expanded else 0.0
         if best is None:
-            return Outcome(Verdict.UNSOLVABLE, states=len(dist))
+            return Outcome(Verdict.UNSOLVABLE, states=len(dist), branching=branching)
         trace = self._trace(parents, GOAL)
         if not count:
-            return Outcome(Verdict.SOLVABLE, best, trace, states=len(dist))
+            return Outcome(
+                Verdict.SOLVABLE, best, trace, states=len(dist), branching=branching
+            )
         solutions, capped = self._count(parents)
-        return Outcome(Verdict.SOLVABLE, best, trace, solutions, capped, len(dist))
+        return Outcome(
+            Verdict.SOLVABLE, best, trace, solutions, capped, len(dist), branching
+        )
 
     @staticmethod
     def _trace(parents: dict, goal: object) -> Trace:
@@ -821,6 +832,14 @@ class Report:
     solutions_capped: bool = False
     idea: str | None = None
     avoids_idea: bool | None = None
+    # The shortest-solution search (A* over turns) is the one measured. `states` is
+    # the number of distinct states it reached. `branching` is the mean number of
+    # distinct successor states per expanded state: for each state the search
+    # expands, count the different states (the exit counts as one) its legal next
+    # steps lead to, after removing duplicates among that state's own children,
+    # then average over all expansions. Both are deterministic.
+    states: int = 0
+    branching: float = 0.0
 
 
 def analyze(
@@ -868,6 +887,8 @@ def analyze(
         solutions_capped=main.capped,
         idea=chamber.idea,
         avoids_idea=avoided,
+        states=main.states,
+        branching=main.branching,
     )
 
 
