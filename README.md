@@ -75,7 +75,12 @@ game closes; the record is anonymous and contains no inputs. The startup log is
 | Windows | `%APPDATA%\EchoShift` |
 | macOS and Linux | `$XDG_DATA_HOME/echo-shift`, by default `~/.local/share/echo-shift` |
 
-Delete `progress.json` to lock all chambers again.
+Each save keeps the previous good file as `progress.bak.json`, which is used if
+`progress.json` goes missing or unreadable. An unreadable file is never
+overwritten: it is renamed to `progress.corrupt-<timestamp>.json` and a warning
+is logged once.
+
+Delete `progress.json` and `progress.bak.json` to lock all chambers again.
 
 ### Controls
 

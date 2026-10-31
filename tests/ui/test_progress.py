@@ -1,8 +1,18 @@
 import json
+import logging
+import shutil
+from pathlib import Path
 
 import pytest
 
 from echo_shift.ui import progress
+
+SAVES = Path(__file__).parent / "fixtures" / "saves"
+
+
+@pytest.fixture(autouse=True)
+def fresh_warning(monkeypatch):
+    monkeypatch.setattr(progress, "_warned", False)
 
 
 @pytest.fixture
@@ -49,7 +59,10 @@ def test_save_creates_the_directory_and_leaves_no_temp_file(tmp_path):
     assert [p.name for p in target.iterdir()] == ["progress.json"]
     progress.save(progress.Progress(unlocked=3), target)
     assert progress.load(3, target).unlocked == 3
-    assert [p.name for p in target.iterdir()] == ["progress.json"]
+    assert sorted(p.name for p in target.iterdir()) == [
+        "progress.bak.json",
+        "progress.json",
+    ]
 
 
 def test_failed_write_keeps_the_old_save_and_cleans_up(tmp_path, monkeypatch):
@@ -73,8 +86,168 @@ def test_old_format_save_keeps_unlocks_and_defaults_the_rest(save):
 
 
 @pytest.mark.parametrize("text", ["", "{", "not json", "[]", "null", "7", '"x"'])
-def test_corrupt_or_wrong_shaped_files_load_defaults(save, text):
+def test_unreadable_file_is_set_aside_not_overwritten(tmp_path, save, text):
     assert save(text) == progress.Progress()
+    assert not (tmp_path / "progress.json").exists()
+    (kept,) = tmp_path.glob("progress.corrupt-*.json")
+    assert kept.read_text() == text
+    progress.save(progress.Progress(unlocked=2), tmp_path)
+    assert kept.read_text() == text  # a later save leaves the evidence alone
+
+
+def test_non_utf8_file_is_set_aside(tmp_path):
+    (tmp_path / "progress.json").write_bytes(b"\xff\xfe{")
+    assert progress.load(3, tmp_path) == progress.Progress()
+    (kept,) = tmp_path.glob("progress.corrupt-*.json")
+    assert kept.read_bytes() == b"\xff\xfe{"
+
+
+def test_truncated_save_is_set_aside_and_logged_once(tmp_path, caplog):
+    progress.save(progress.Progress(unlocked=3), tmp_path)
+    good = (tmp_path / "progress.json").read_text()
+    (tmp_path / "progress.json").write_text(good[:20])
+    with caplog.at_level(logging.WARNING, logger=progress.logger.name):
+        assert progress.load(3, tmp_path) == progress.Progress()
+        (tmp_path / "progress.json").write_text(good[:10])
+        progress.load(3, tmp_path)
+    assert len(caplog.records) == 1
+    assert "progress.corrupt-" in caplog.records[0].getMessage()
+    assert len(list(tmp_path.glob("progress.corrupt-*.json"))) == 2
+
+
+def test_set_aside_names_never_collide(tmp_path, monkeypatch):
+    monkeypatch.setattr(progress.time, "strftime", lambda fmt: "20260102-030405")
+    for _ in range(3):
+        (tmp_path / "progress.json").write_text("{")
+        progress.load(3, tmp_path)
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "progress.corrupt-20260102-030405-2.json",
+        "progress.corrupt-20260102-030405-3.json",
+        "progress.corrupt-20260102-030405.json",
+    ]
+
+
+def test_missing_file_is_silent_and_renames_nothing(tmp_path, caplog):
+    with caplog.at_level(logging.WARNING, logger=progress.logger.name):
+        assert progress.load(3, tmp_path) == progress.Progress()
+    assert not caplog.records and list(tmp_path.iterdir()) == []
+
+
+def test_future_version_is_set_aside_with_its_fields_intact(tmp_path, save):
+    future = json.dumps({"unlocked": 3, "version": progress.VERSION + 1, "new": [1]})
+    assert save(future) == progress.Progress()
+    (kept,) = tmp_path.glob("progress.corrupt-*.json")
+    assert json.loads(kept.read_text())["new"] == [1]
+
+
+def test_wrong_typed_fields_fall_back_per_field_and_are_not_set_aside(tmp_path, save):
+    loaded = save(
+        json.dumps(
+            {"unlocked": 2, "goals": "x", "settings": {"mute": "yes", "crt": True}}
+        )
+    )
+    assert loaded.unlocked == 2 and loaded.goals == {}
+    assert loaded.settings == progress.Settings(crt=True)
+    assert [p.name for p in tmp_path.iterdir()] == ["progress.json"]
+    assert save('{"unlocked": "2", "goals": 1, "settings": 1}') == progress.Progress()
+    assert [p.name for p in tmp_path.iterdir()] == ["progress.json"]
+
+
+def test_save_keeps_the_previous_good_file_as_backup(tmp_path):
+    progress.save(progress.Progress(unlocked=1), tmp_path)
+    assert not (tmp_path / "progress.bak.json").exists()
+    progress.save(progress.Progress(unlocked=2), tmp_path)
+    progress.save(progress.Progress(unlocked=3), tmp_path)
+    assert json.loads((tmp_path / "progress.bak.json").read_text())["unlocked"] == 2
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "progress.bak.json",
+        "progress.json",
+    ]
+
+
+def test_save_never_backs_up_a_corrupt_file_over_the_good_backup(tmp_path):
+    progress.save(progress.Progress(unlocked=1), tmp_path)
+    progress.save(progress.Progress(unlocked=2), tmp_path)
+    (tmp_path / "progress.json").write_text("{")
+    progress.save(progress.Progress(unlocked=3), tmp_path)
+    assert json.loads((tmp_path / "progress.bak.json").read_text())["unlocked"] == 1
+    (aside,) = tmp_path.glob("progress.corrupt-*.json")
+    assert aside.read_text() == "{"
+    assert progress.load(3, tmp_path).unlocked == 3
+
+
+def test_load_falls_back_to_the_backup_before_defaults(tmp_path):
+    progress.save(progress.Progress(unlocked=2), tmp_path)
+    progress.save(progress.Progress(unlocked=3), tmp_path)
+    (tmp_path / "progress.json").write_text('{"unlocked": ')
+    assert progress.load(3, tmp_path).unlocked == 2
+    assert len(list(tmp_path.glob("progress.corrupt-*.json"))) == 1
+    assert not (tmp_path / "progress.json").exists()  # a missing one also falls back
+    assert progress.load(3, tmp_path).unlocked == 2
+
+
+def test_unreadable_backup_is_left_in_place_and_defaults_load(tmp_path):
+    (tmp_path / "progress.json").write_text("{")
+    (tmp_path / "progress.bak.json").write_text("[")
+    assert progress.load(3, tmp_path) == progress.Progress()
+    assert (tmp_path / "progress.bak.json").read_text() == "["
+    assert len(list(tmp_path.glob("progress.corrupt-*.json"))) == 1
+
+
+def test_save_syncs_the_file_before_replacing(tmp_path, monkeypatch):
+    order = []
+    real_replace = progress.os.replace
+    monkeypatch.setattr(progress.os, "fsync", lambda fd: order.append("fsync"))
+    monkeypatch.setattr(
+        progress.os, "replace", lambda *a: (order.append("replace"), real_replace(*a))
+    )
+    progress.save(progress.Progress(unlocked=2), tmp_path)
+    assert order == ["fsync", "replace"]
+
+
+def test_failed_write_before_the_swap_leaves_the_save_and_backup(tmp_path, monkeypatch):
+    progress.save(progress.Progress(unlocked=2), tmp_path)
+    progress.save(progress.Progress(unlocked=3), tmp_path)
+
+    def boom(fd):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(progress.os, "fsync", boom)
+    with pytest.raises(OSError):
+        progress.save(progress.Progress(unlocked=3), tmp_path)
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "progress.bak.json",
+        "progress.json",
+    ]
+    assert progress.load(3, tmp_path).unlocked == 3
+
+
+EXPECTED = {
+    "unversioned": progress.Progress(unlocked=2),
+    "v2": progress.Progress(
+        unlocked=3,
+        goals={
+            "1": {"turns": True, "recorded": False},
+            "2": {"turns": True, "recorded": True},
+        },
+        settings=progress.Settings(3, 0, True, True, False),
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(EXPECTED))
+def test_saved_files_from_older_builds_still_load(tmp_path, name):
+    shutil.copy(SAVES / f"{name}.json", tmp_path / "progress.json")
+    assert progress.load(3, tmp_path) == EXPECTED[name]
+    assert [p.name for p in tmp_path.iterdir()] == ["progress.json"]
+
+
+def test_every_version_has_a_fixture_and_an_expectation():
+    for version in range(2, progress.VERSION + 1):
+        assert (SAVES / f"v{version}.json").is_file(), f"add fixture v{version}.json"
+        assert f"v{version}" in EXPECTED
+    assert (SAVES / "unversioned.json").is_file()
+    assert {p.stem for p in SAVES.glob("*.json")} == set(EXPECTED)
 
 
 @pytest.mark.parametrize(
@@ -186,3 +359,17 @@ def test_goals_do_not_change_what_is_unlocked(tmp_path):
     progress.save(state, tmp_path)
     assert progress.load(3, tmp_path).unlocked == 1
     assert progress.cleared(progress.Progress(unlocked=3), 2)
+
+
+def test_a_failing_disk_never_crashes_the_game_and_logs_once(
+    player, monkeypatch, caplog
+):
+    def boom(*args):
+        raise OSError("read-only disk")
+
+    monkeypatch.setattr(progress, "save", boom)
+    with caplog.at_level(logging.WARNING):
+        player.press("M")
+        player.press("M")
+    assert not player.game.muted
+    assert len([r for r in caplog.records if "save progress" in r.getMessage()]) == 1

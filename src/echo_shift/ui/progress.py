@@ -2,16 +2,24 @@
 
 import contextlib
 import json
+import logging
 import os
 import tempfile
+import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from echo_shift.paths import user_data_dir
 
+logger = logging.getLogger(__name__)
+
 VERSION = 2
 MAX_VOLUME = 7
 GOAL_KEYS = ("turns", "recorded")
+SAVE_NAME = "progress.json"
+BACKUP_NAME = "progress.bak.json"
+
+_warned = False
 
 
 @dataclass
@@ -68,14 +76,64 @@ def _settings(value: object) -> Settings:
     return settings
 
 
-def load(level_count: int, directory: Path | None = None) -> Progress:
-    """Read the save, falling back to defaults field by field."""
-    path = (directory or user_data_dir()) / "progress.json"
+def _read(path: Path) -> dict | None:
+    """The save as a dict, None when the file is absent.
+
+    Raises ValueError when it exists but cannot be trusted: not UTF-8 JSON, not
+    an object, or written by a newer build than this one.
+    """
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return Progress()
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as error:
+        raise ValueError(str(error)) from error
     if not isinstance(data, dict):
+        raise ValueError("save is not an object")  # noqa: TRY004
+    version = data.get("version")
+    if _int(version) and version > VERSION:
+        raise ValueError(f"save version {version} is newer than {VERSION}")
+    return data
+
+
+def _set_aside(path: Path) -> None:
+    """Rename an unreadable save to progress.corrupt-<timestamp>.json, warn once."""
+    global _warned
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    target = path.with_name(f"progress.corrupt-{stamp}.json")
+    count = 1
+    while target.exists():
+        count += 1
+        target = path.with_name(f"progress.corrupt-{stamp}-{count}.json")
+    try:
+        os.replace(path, target)
+        moved = f"moved to {target.name}"
+    except OSError:
+        moved = "and could not be moved aside"
+    if not _warned:
+        _warned = True
+        logger.warning("Unreadable save %s: %s", path.name, moved)
+
+
+def load(level_count: int, directory: Path | None = None) -> Progress:
+    """Read the save, falling back to defaults field by field.
+
+    An unreadable save is set aside, never overwritten; the last good backup is
+    tried before defaults.
+    """
+    directory = directory or user_data_dir()
+    path = directory / SAVE_NAME
+    try:
+        data = _read(path)
+    except ValueError:
+        _set_aside(path)
+        data = None
+    if data is None:
+        try:
+            data = _read(directory / BACKUP_NAME)
+        except ValueError:
+            data = None
+    if data is None:
         return Progress()
     unlocked = data.get("unlocked")
     return Progress(
@@ -86,13 +144,21 @@ def load(level_count: int, directory: Path | None = None) -> Progress:
 
 
 def save(progress: Progress, directory: Path | None = None) -> None:
-    path = (directory or user_data_dir()) / "progress.json"
+    """Write the save atomically, keeping the previous good file as the backup."""
+    path = (directory or user_data_dir()) / SAVE_NAME
     path.parent.mkdir(parents=True, exist_ok=True)
     record = {**asdict(progress), "version": VERSION}
     handle, name = tempfile.mkstemp(dir=path.parent, prefix="progress-", suffix=".tmp")
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as stream:
             stream.write(json.dumps(record) + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        try:
+            if _read(path) is not None:
+                os.replace(path, path.with_name(BACKUP_NAME))
+        except ValueError:
+            _set_aside(path)  # never overwrite it, never let it replace the backup
         os.replace(name, path)
     except BaseException:
         with contextlib.suppress(OSError):

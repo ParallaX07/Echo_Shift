@@ -190,6 +190,7 @@ class Game:
         (user_data_dir() / "startup.log").write_text("Echo Shift started\n")
         self.atlas = Atlas()
         self.progress = progress.load(LEVEL_COUNT)
+        self.save_failed = False
         self.apply_screen_mode()
         self.set_icon()
         self.audio = audio.Audio(pyxel)
@@ -324,15 +325,24 @@ class Game:
     def muted(self) -> bool:
         return self.progress.settings.mute
 
+    def save_progress(self) -> None:
+        """Save, but keep playing when the disk refuses; log the first failure."""
+        try:
+            progress.save(self.progress)
+        except OSError:
+            if not self.save_failed:
+                self.save_failed = True
+                logger.warning("Could not save progress", exc_info=True)
+
     def toggle_mute(self) -> None:
         self.progress.settings.mute = not self.muted
-        progress.save(self.progress)
+        self.save_progress()
 
     def unlock_next(self) -> None:
         unlocked = min(LEVEL_COUNT, self.level + 1)
         if unlocked > self.unlocked:
             self.progress.unlocked = unlocked
-            progress.save(self.progress)
+            self.save_progress()
 
     def apply_screen_mode(self) -> None:
         """The optional CRT look is Pyxel's retro screen mode; off is crisp."""
@@ -591,7 +601,7 @@ class Game:
                 self.finish_attempt(completed=True)
                 self.run = goals.run_of(self.state)
                 if goals.record(self.progress, self.level, self.run):
-                    progress.save(self.progress)
+                    self.save_progress()
                 self.unlock_next()
                 self.modal = "result"
                 self.notice("ELEVATOR REACHED!")
@@ -963,7 +973,7 @@ class Game:
                 self.apply_screen_mode()
         else:
             return
-        progress.save(self.progress)
+        self.save_progress()
 
     def settings_click(self) -> tuple[str, int] | None:
         """The setting row just clicked and the side (-1 left half, +1 right half)."""
