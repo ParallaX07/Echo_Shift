@@ -1625,7 +1625,8 @@ class Game:
         cell = self.zoom[1] = camera.ease_cell(self.zoom[1], target, reduced)
         shown_x, shown_y, _ = self.motion.player(state.player)
         size = (port[2] / cell, port[3] / cell)
-        focus, exact = (shown_x + 0.5, shown_y + 0.5), False
+        player = (shown_x + 0.5, shown_y + 0.5)
+        focus, exact = player, False
         if self.console:  # keep what the pending choice changes in view with the player
             shown = cues.console_preview(state, self.pending)
             devices_moved = shown.losing | shown.gaining
@@ -1638,12 +1639,14 @@ class Game:
                     focus, [(t.x, t.y) for t in changed], size
                 )
                 exact = True
-        elif (echo := state.echo_position) is not None:
-            # While the echo runs, keep it in view with the player when both fit.
-            focus = camera.interest_focus(focus, [(echo.x, echo.y)], size)
-            exact = True
+        elif state.phase is Phase.REPLAY and state.echo_position is not None:
+            # While the echo runs, frame it with the player when both fit.
+            drawn = self.motion.echo(state.echo_position)
+            at = state.echo_position
+            echo = drawn[:2] if drawn else (at.x, at.y)
+            focus = camera.pair_focus(player, (echo[0] + 0.5, echo[1] + 0.5), size)
         view_at = self.camera.follow(
-            focus, size, bounds, (base, layout.room), reduced, exact
+            focus, size, bounds, (base, layout.room), reduced, exact, player
         )
         origin_x, origin_y = camera.view_origin(port, cell, view_at)
         view = (cell, origin_x, origin_y)

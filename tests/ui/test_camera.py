@@ -12,6 +12,7 @@ from echo_shift.engine.model import (
     Circuit,
     Device,
     Pad,
+    Phase,
     Position,
     TileType,
     initial_state,
@@ -438,6 +439,93 @@ def test_an_exact_follow_centres_the_focus_instead_of_resting_in_the_dead_zone()
     assert near[0] == cam.x  # inside the dead zone: the view stays
     exact = [cam.follow((11.5, 5.0), SIZE, WORLD, "k", exact=True) for _ in range(200)]
     assert abs(exact[-1][0] - (11.5 - SIZE[0] / 2)) < 0.02
+
+
+def test_a_pair_is_framed_at_its_midpoint_only_when_both_fit_with_room_to_spare():
+    view = (16.0, 12.0)  # the pair may span 60% of it, less half a tile each side
+    assert camera.pair_focus((5.5, 5.5), (9.5, 7.5), view) == (7.5, 6.5)
+    assert camera.pair_focus((5.5, 5.5), (5.5, 5.5), view) == (5.5, 5.5)
+    reach = view[0] * (1 - camera.DEAD_ZONE) - 2  # widest gap that still fits
+    assert camera.pair_focus((2.5, 5.5), (2.5 + reach, 5.5), view)[0] > 2.5
+    assert camera.pair_focus((2.5, 5.5), (2.6 + reach, 5.5), view) == (2.5, 5.5)
+    assert camera.pair_focus((5.5, 2.5), (5.5, 12.5), view) == (5.5, 2.5)  # too tall
+
+
+def test_the_framed_pair_keeps_the_dead_zone_and_never_snaps_when_it_splits():
+    cam = Camera()
+    near, far = (14.5, 5.5), (18.5, 5.5)
+    cam.follow((16.5, 5.5), SIZE, WORLD, "k", anchor=near)
+    start = cam.x
+    cam.follow((16.9, 5.5), SIZE, WORLD, "k", anchor=(14.7, 5.5))
+    assert cam.x == start  # a small move of the echo stays inside the dead zone
+    for _ in range(100):
+        cam.follow(near, SIZE, WORLD, "k", anchor=near)  # the pair came apart
+    assert cam.focus == near
+    before = cam.x
+    cam.follow(far, SIZE, WORLD, "k", anchor=near)
+    assert abs(cam.x - before) < 1  # eased, not a jump to the new focus
+    cam.follow(far, SIZE, WORLD, "k", anchor=(near[0] + 5, near[1]))
+    assert cam.x == centred_x(far)  # the player teleported: snap
+
+
+def centred_x(focus):
+    return camera.centred(focus[0], SIZE[0], WORLD[0], WORLD[2] + 1)
+
+
+def test_reduced_motion_lands_on_the_framed_pair_at_once():
+    size = (20.0, 12.0)
+    player, echo = (10.5, 5.5), (19.0, 5.5)
+    mid = camera.pair_focus(player, echo, size)
+    assert mid == (14.75, 5.5)  # both fit, and the midpoint leaves the dead zone
+    target = camera.follow_axis(0.5, mid[0], size[0], 0, 30)
+    views = []
+    for reduced in (True, False):
+        cam = Camera()
+        cam.follow(player, size, WORLD, "k", anchor=player)
+        cam.follow(mid, size, WORLD, "k", reduced=reduced, anchor=player)
+        views.append(cam.x)
+    assert views[0] == target
+    assert 0.5 < views[1] < target  # eased: only started to move
+
+
+def replay_view(game, state, frames=120):
+    game.state = state
+    for _ in range(frames):
+        game.draw()
+    return game.room_view
+
+
+def test_replay_frames_the_player_and_echo_and_other_phases_ignore_the_echo(
+    player, monkeypatch
+):
+    monkeypatch.setattr(camera, "DEAD_ZONE", 0.1)  # so a framed pair moves the view
+    game = player.game
+    game.open_level(1)
+    game.modal = None
+    base = replace(
+        initial_state(big_chamber(columns=40, rows=30)), player=Position(15, 8)
+    )
+    game.state = base
+    game.camera.reset()
+    game.draw()
+    port = game.layout.room_viewport(False)
+    width = port[2] / game.room_view[0]
+    gap = int(width * (1 - camera.DEAD_ZONE)) - 2  # the widest pair that still fits
+    alone = replay_view(game, base)
+    near = Position(15 + gap, 8)
+    for phase in (Phase.PREPARE, Phase.RECORDING, Phase.COMMITTED):
+        assert (
+            replay_view(game, replace(base, phase=phase, echo_position=near)) == alone
+        )
+    pair = replay_view(game, replace(base, phase=Phase.REPLAY, echo_position=near))
+    assert pair[1] < alone[1]  # the view moved towards the echo
+    for tile in (base.player, near):
+        left = pair[1] + tile.x * pair[0]
+        assert port[0] <= left and left + pair[0] <= port[0] + port[2]
+    apart = Position(15 + gap + 1, 8)
+    replay = replace(base, phase=Phase.REPLAY, echo_position=apart)
+    game.camera.reset()  # a fresh view is centred on whatever is framed
+    assert replay_view(game, replay) == alone  # too far apart: the player alone
 
 
 def drawer_case(number):

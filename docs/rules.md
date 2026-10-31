@@ -410,6 +410,11 @@ The camera only changes what is drawn; it never touches the rules or the input.
   covered. Reduced motion jumps to the target at once. Opening a chamber, a
   retry, a restart or an undo that moves the player more than one tile snaps the
   view.
+- **Replay framing.** While the echo replays, the view aims at the midpoint of
+  the player and the echo when both fit in 60% of the view (the rest is the
+  dead zone's slack) with half a tile to spare on each side, and at the player
+  otherwise. The
+  dead zone and easing apply as usual, so small echo moves do not shift the view.
 - **Mouse.** Clicks and hover use the view that is currently drawn, including
   while the camera moves or the room shakes. Only tiles that are visible, and not
   under the console drawer (also while it slides), can be hit.
@@ -477,7 +482,10 @@ for movement on the following turn.
 `engine/search.py` solves a chamber with the real engine (`recording.act`,
 `recording.enter`, `recording.launch` and `turn.step`), identifying states by
 `State.search_key()`. `tools/solve.py <chamber>` prints the report and the
-shortest trace; `tools/solve.py --all` prints the difficulty table. A search
+shortest trace; `tools/solve.py --all` prints the difficulty table. `--stats` prints one
+row per chamber: fewest turns, fewest recorded commands, the states the
+fewest-turns search reached and its branching factor (the mean number of
+distinct successor states per expanded state). A search
 that reaches its state or time cap is reported as inconclusive, never as a
 verdict.
 

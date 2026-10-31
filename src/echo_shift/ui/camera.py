@@ -16,6 +16,7 @@ View = tuple[int, int, int]  # cell size, then the pixel origin of tile (0, 0)
 DEAD_ZONE = 0.4  # share of the view, around its middle, where the player may roam
 EASE = 0.2  # share of the remaining distance covered each frame
 SETTLED = 0.01  # tiles; closer than this the camera lands exactly on its target
+PAIR_MARGIN = 0.5  # tiles kept clear on each side of a framed pair
 JUMP = 1.0  # tiles; a bigger move in one frame is a teleport and snaps the view
 
 
@@ -63,6 +64,22 @@ def interest_focus(
     return focus[0], focus[1]
 
 
+def pair_focus(
+    player: Point, other: Point, size: Point, margin: float = PAIR_MARGIN
+) -> Point:
+    """Where to aim the view to show the player and another body together.
+
+    The midpoint when both fit with `margin` tiles to spare on every side, even
+    with the midpoint resting at the edge of the dead zone; otherwise the player,
+    who is never lost.
+    """
+    for axis in (0, 1):
+        reach = abs(player[axis] - other[axis]) + 1 + 2 * margin
+        if reach > size[axis] * (1 - DEAD_ZONE):
+            return player
+    return (player[0] + other[0]) / 2, (player[1] + other[1]) / 2
+
+
 def follow_axis(
     current: float, focus: float, size: float, low: float, high: float
 ) -> float:
@@ -86,10 +103,11 @@ class Camera:
     y: float = 0.0
     key: object = None
     focus: Point | None = None
+    anchor: Point | None = None
 
     def reset(self) -> None:
         """Forget the last view so the next frame snaps (a chamber was opened)."""
-        self.key = self.focus = None
+        self.key = self.focus = self.anchor = None
 
     def follow(
         self,
@@ -99,23 +117,28 @@ class Camera:
         key: object = None,
         reduced: bool = False,
         exact: bool = False,
+        anchor: Point | None = None,
     ) -> Point:
         """Move towards the player and return the view origin in tiles.
 
         `focus` is the drawn player centre, `size` the view in tiles and `world`
         the tiles that may be shown. A new `key` (window size, chamber), a first
         frame or a player who moved more than a tile at once snaps the view.
-        `exact` centres `focus` instead of letting it roam the dead zone.
+        `exact` centres `focus` instead of letting it roam the dead zone. When
+        `anchor` (the player) is given, its moves, not the focus's, decide what
+        counts as a teleport, so a focus that swings between the player and a
+        framed pair eases instead of snapping.
         """
         min_x, min_y, max_x, max_y = world
         lows, highs = (min_x, min_y), (max_x + 1, max_y + 1)
-        last = self.focus
+        tracked = focus if anchor is None else anchor
+        last = self.anchor
         snap = (
             self.key != key
             or last is None
-            or abs(focus[0] - last[0]) + abs(focus[1] - last[1]) > JUMP + 1e-9
+            or abs(tracked[0] - last[0]) + abs(tracked[1] - last[1]) > JUMP + 1e-9
         )
-        self.key, self.focus = key, focus
+        self.key, self.focus, self.anchor = key, focus, tracked
         current = [self.x, self.y]
         for axis in (0, 1):
             if snap or highs[axis] - lows[axis] <= size[axis]:
