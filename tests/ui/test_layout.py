@@ -23,7 +23,25 @@ from echo_shift.ui.layout import (
     text_width,
 )
 
-SIZES = [(1280, 720), (1536, 864), (1920, 1080), (2560, 1080), (640, 480)]
+# 4:3, 16:10 and 21:9 windows, small and large.
+ASPECTS = [
+    (1024, 768),
+    (1440, 1080),
+    (1280, 800),
+    (1680, 1050),
+    (2560, 1080),
+    (1720, 720),
+]
+SIZES = [
+    (1280, 720),
+    (1536, 864),
+    (1920, 1080),
+    (2560, 1080),
+    (640, 480),
+    *ASPECTS[:3],
+    (1680, 1050),
+    (1720, 720),
+]
 CHAMBERS = [load(resource_path("levels", f"chamber_0{n}.json")) for n in range(1, 7)]
 
 
@@ -193,7 +211,9 @@ def test_labels_fit_at_each_text_scale(width, height, scale):
 
 
 @pytest.mark.parametrize("size", ["small", "normal", "large"])
-@pytest.mark.parametrize("width,height", [(1280, 720), (1920, 1080), (640, 480)])
+@pytest.mark.parametrize(
+    "width,height", [(1280, 720), (1920, 1080), (640, 480), *ASPECTS]
+)
 def test_labels_and_room_fit_at_each_text_size(width, height, size):
     layout = Layout.fit(width, height, sized_scale(width, height, size))
     assert layout.room_h >= 7 * layout.min_tile > 0
@@ -289,3 +309,65 @@ def test_menu_controls_fit_and_do_not_overlap(width, height):
             ax, ay, aw, ah = six[first]
             bx, by, bw, bh = six[second]
             assert ax + aw <= bx or bx + bw <= ax or ay + ah <= by or by + bh <= ay
+
+
+@pytest.mark.parametrize("size", ["small", "normal", "large"])
+@pytest.mark.parametrize("width,height", ASPECTS)
+def test_bars_panels_and_room_stay_in_the_window_at_every_aspect(width, height, size):
+    layout = Layout.fit(width, height, sized_scale(width, height, size))
+    window = (0, 0, width, height)
+    assert layout.top[0] == layout.bottom[0] == layout.room_x == 0
+    assert layout.top[2] == layout.bottom[2] == layout.room_w == width
+    assert inside(layout.room, window)
+    for panel in (layout.overlay(), layout.console_drawer()):
+        assert inside(panel, layout.room)
+    x, _, w, _ = layout.overlay()
+    assert x * 2 + w == width  # centred
+    assert layout.drawer_width + layout.pad < layout.room_w
+    for count in (1, 3, 6):
+        for rect in layout.chamber_cards(count) + (layout.start_button(),):
+            assert inside(rect, window)
+
+
+@pytest.mark.parametrize("width,height", ASPECTS)
+def test_every_chamber_is_centred_when_it_fits_the_room(width, height):
+    layout = Layout.fit(width, height)
+    for chamber in CHAMBERS:
+        min_x, min_y, max_x, max_y = framed_bounds(chamber)
+        columns, rows = max_x - min_x + 1, max_y - min_y + 1
+        port = layout.room_viewport(False)
+        size = layout.tile_size(columns, rows)
+        if columns * size > port[2] or rows * size > port[3]:
+            continue
+        view = Camera().follow(
+            ((min_x + max_x + 1) / 2, (min_y + max_y + 1) / 2),
+            (port[2] / size, port[3] / size),
+            (min_x, min_y, max_x, max_y),
+        )
+        origin_x, origin_y = view_origin(port, size, view)
+        left = origin_x + min_x * size
+        top = origin_y + min_y * size
+        assert (
+            abs((left - port[0]) - (port[0] + port[2] - (left + columns * size))) <= 1
+        )
+        assert abs((top - port[1]) - (port[1] + port[3] - (top + rows * size))) <= 1
+
+
+@pytest.mark.parametrize("width,height", [(1024, 768), (1440, 1080), (1280, 800)])
+def test_every_bar_button_shows_at_normal_text_below_widescreen(width, height):
+    layout = Layout.fit(width, height)
+    keys = {item.key for item in list(all_items(layout, CHAMBERS[5]))[1][0]}
+    assert {f"action:{i}" for i in bars.PRIMARY + bars.SECONDARY} <= keys
+
+
+@pytest.mark.parametrize("width", [2560, 3440, 1720])
+def test_ultrawide_panels_keep_their_widescreen_proportions(width):
+    height = 1080 if width != 1720 else 720
+    wide = Layout.fit(width, height)
+    reference = Layout.fit(height * 16 // 9, height)
+    assert wide.overlay()[2] == reference.overlay()[2]
+    assert wide.drawer_width == reference.drawer_width
+    assert wide.overlay()[2] < wide.width // 2
+    # Narrower windows are unchanged: the width still decides.
+    tall = Layout.fit(1024, 768)
+    assert tall.overlay()[2] == min(1024 - 32, max(420, 1024 * 3 // 5))

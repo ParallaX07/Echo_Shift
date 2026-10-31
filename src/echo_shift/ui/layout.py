@@ -164,10 +164,17 @@ class Layout:
         )
 
     @property
+    def span(self) -> int:
+        """The width panels are sized against: at most a 16:9 window's worth.
+
+        On an ultrawide window the panels keep their 16:9 proportions instead of
+        stretching into long, mostly empty strips.
+        """
+        return min(self.width, self.height * 16 // 9)
+
+    @property
     def drawer_width(self) -> int:
-        wide = max(
-            self.width * 3 // 10, 26 * char_width(self.text_scale) + 4 * self.pad
-        )
+        wide = max(self.span * 3 // 10, 26 * char_width(self.text_scale) + 4 * self.pad)
         return min(self.width * 2 // 5, wide)
 
     def console_drawer(self) -> Rect:
@@ -202,7 +209,7 @@ class Layout:
         return x, y, w, h
 
     def overlay(self) -> tuple[int, int, int, int]:
-        width = min(self.width - 32, max(420, self.width * 3 // 5))
+        width = min(self.width - 32, max(420, self.span * 3 // 5))
         height = min(self.room_h - 16, max(280, self.height * 3 // 5))
         return (
             (self.width - width) // 2,
