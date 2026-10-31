@@ -42,7 +42,13 @@ from echo_shift.ui.display import Display
 from echo_shift.ui.help import pad_label, room_info, topics
 from echo_shift.ui.history import History, Snapshot
 from echo_shift.ui.hud import Hud, model, next_step
-from echo_shift.ui.layout import Layout, framed_bounds, line_height
+from echo_shift.ui.layout import (
+    TEXT_SIZES,
+    Layout,
+    framed_bounds,
+    line_height,
+    sized_scale,
+)
 from echo_shift.ui.telemetry import Attempt
 from echo_shift.ui.tutorial import (
     Tutorial,
@@ -115,6 +121,7 @@ SETTINGS_ITEMS = (
     "mute",
     "reduced_motion",
     "reduce_flashing",
+    "text_size",
     "crt",
     "fullscreen",
     "close",
@@ -191,6 +198,7 @@ class Game:
         (user_data_dir() / "startup.log").write_text("Echo Shift started\n")
         self.atlas = Atlas()
         self.progress = progress.load(LEVEL_COUNT)
+        self.layout = self.fit_layout(*self.windowed_size)
         self.save_failed = False
         self.apply_screen_mode()
         self.set_icon()
@@ -965,12 +973,14 @@ class Game:
         settings = self.progress.settings
         if item in ("music_volume", "sfx_volume"):
             return f"< {getattr(settings, item)}/{progress.MAX_VOLUME} >"
+        if item == "text_size":
+            return f"< {settings.text_size.capitalize()} >"
         if item == "fullscreen":
             return "ON" if self.fullscreen else "OFF"
         return "ON" if getattr(settings, item, False) else "OFF"
 
     def change_setting(self, item: str, step: int = 0, wrap: bool = False) -> None:
-        """Step a volume by `step`, or flip a switch; changes are saved at once."""
+        """Step a volume or the text size by `step`, or flip a switch; changes are saved at once."""
         settings = self.progress.settings
         if item in ("music_volume", "sfx_volume"):
             value = getattr(settings, item) + step
@@ -978,6 +988,14 @@ class Game:
             setattr(
                 settings, item, value % (top + 1) if wrap else max(0, min(top, value))
             )
+        elif item == "text_size":
+            index = TEXT_SIZES.index(settings.text_size)
+            if wrap:
+                index = (index + step) % len(TEXT_SIZES)
+            else:
+                index = max(0, min(len(TEXT_SIZES) - 1, index + step))
+            settings.text_size = TEXT_SIZES[index]
+            self.layout = self.fit_layout(self.layout.width, self.layout.height)
         elif item == "fullscreen":
             self.toggle_fullscreen()
             return
@@ -1377,7 +1395,11 @@ class Game:
             self.windowed_size = (width, height)
         if (pyxel.width, pyxel.height) != (width, height):
             pyxel.resize(width, height)
-        self.layout = Layout.fit(width, height)
+        self.layout = self.fit_layout(width, height)
+
+    def fit_layout(self, width: int, height: int) -> Layout:
+        size = self.progress.settings.text_size
+        return Layout.fit(width, height, sized_scale(width, height, size))
 
     def toggle_fullscreen(self) -> None:
         if not self.fullscreen:
@@ -1387,7 +1409,7 @@ class Game:
         pyxel.fullscreen(self.fullscreen)
         if not self.fullscreen:
             pyxel.resize(*self.windowed_size)
-            self.layout = Layout.fit(*self.windowed_size)
+            self.layout = self.fit_layout(*self.windowed_size)
 
     def text(
         self, x: int, y: int, value: str, color: int = 7, scale: int | None = None
@@ -1975,7 +1997,7 @@ class Game:
             if item.cap:
                 self.text(
                     x + (width - len(item.cap) * char) // 2,
-                    y + (height - line_height(scale)) // 2,
+                    y + (height - line_height(scale)) // 2 + height // 10,
                     item.cap,
                     13,
                 )
@@ -2633,7 +2655,9 @@ class Game:
         pyxel.rect(x + accent, y + accent, max(12, width // 5), accent, 12)
         key = controls.cap("confirm").upper()
         label = f"{key} / CLICK" if width < 250 else f"CLICK OR {key} TO START"
-        text_scale = max(1, self.layout.text_scale + 1)
+        text_scale = max(
+            1, min(self.layout.text_scale + 1, (width - 4 * accent) // (4 * len(label)))
+        )
         self.text(
             x + (width - len(label) * 4 * text_scale) // 2,
             y + (height - 7 * text_scale) // 2,
@@ -2657,9 +2681,15 @@ class Game:
         pixel = max(2, self.layout.menu_rect(0, 0, 5, 0)[2])
         self.draw_menu_letters("SELECT CHAMBER", header_y, pixel, 12)
         subtitle_y = self.layout.menu_rect(0, 169, 0, 0)[1]
-        self.centered(subtitle_y, "RESTORE THE CIRCUIT. FIND THE EXIT.", 7)
         frame = getattr(pyxel, "frame_count", 0)
         cards = self.layout.chamber_cards(LEVEL_COUNT)
+        fits = max(1, (cards[0][1] - subtitle_y - 2) // 7)  # stay above the cards
+        self.centered(
+            subtitle_y,
+            "RESTORE THE CIRCUIT. FIND THE EXIT.",
+            7,
+            min(self.layout.text_scale, fits),
+        )
         art = ("player_idle_0", "console", "echo_idle_0")
         for number, (x, y, width, height) in enumerate(cards, 1):
             unlocked = number <= self.unlocked
@@ -2754,19 +2784,29 @@ class Game:
                 if number <= len(CHAMBER_NAMES)
                 else f"CHAMBER {number}"
             )
+            ready_scale = max(1, self.layout.text_scale)
+            ready_up = max(inset * 5, inset + 7 * ready_scale)
             label_scale = max(1, self.layout.text_scale + 1)
+            while label_scale > 1 and 7 * label_scale > (
+                y + height - divider_y - 2 * inset - ready_up
+            ):
+                label_scale -= 1  # the name must stay clear of the line below it
             self.text(
                 x + inset * 3,
-                divider_y + inset * 3,
+                min(
+                    divider_y + inset * 3,
+                    y + height - ready_up - inset - 7 * label_scale,
+                ),
                 name,
                 7 if unlocked else 13,
                 label_scale,
             )
             self.text(
                 x + inset * 3,
-                y + height - inset * 5,
+                y + height - ready_up,
                 "READY  >" if unlocked else "LOCKED",
                 10 if unlocked else 5,
+                ready_scale,
             )
         footer_y = self.layout.menu_rect(0, 621, 0, 0)[1]
         self.centered(

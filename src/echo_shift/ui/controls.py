@@ -164,6 +164,7 @@ BINDINGS: dict[str, Binding] = dict(
         _binding("sfx_volume", "", "", "SFX volume"),
         _binding("reduced_motion", "", "", "Reduced motion"),
         _binding("reduce_flashing", "", "", "Reduce flashing"),
+        _binding("text_size", "", "", "Text size"),
         _binding("crt", "", "", "CRT look"),
         _binding(
             "row_prev", "UP W", "Up", "Previous", pad="DPAD_UP", pad_cap="D-pad Up"
@@ -251,6 +252,7 @@ SCOPES: dict[str, tuple[str, ...]] = {
         "mute",
         "reduced_motion",
         "reduce_flashing",
+        "text_size",
         "crt",
         "fullscreen",
         "close",

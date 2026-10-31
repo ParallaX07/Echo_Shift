@@ -16,7 +16,10 @@ from echo_shift.ui.layout import (
     char_width,
     elide,
     framed_bounds,
+    line_height,
     route_bounds,
+    sized_scale,
+    slot_inner,
     text_width,
 )
 
@@ -187,6 +190,53 @@ def test_labels_fit_at_each_text_scale(width, height, scale):
                 assert inside(item.rect, bar)
                 if item.kind not in ("slot", "step"):
                     assert item.needs(layout) <= item.rect[2]
+
+
+@pytest.mark.parametrize("size", ["small", "normal", "large"])
+@pytest.mark.parametrize("width,height", [(1280, 720), (1920, 1080), (640, 480)])
+def test_labels_and_room_fit_at_each_text_size(width, height, size):
+    layout = Layout.fit(width, height, sized_scale(width, height, size))
+    assert layout.room_h >= 7 * layout.min_tile > 0
+    for chamber in CHAMBERS:
+        for items, _, bar in all_items(layout, chamber):
+            for item in items:
+                assert inside(item.rect, bar)
+                if item.kind not in ("slot", "step"):
+                    assert item.needs(layout) <= item.rect[2]
+
+
+@pytest.mark.parametrize("size", ["small", "normal", "large"])
+@pytest.mark.parametrize("width,height", [(1280, 720), (1920, 1080)])
+def test_slot_numbers_fit_inside_the_slot_frame(width, height, size):
+    layout = Layout.fit(width, height, sized_scale(width, height, size))
+    scale = layout.text_scale
+    inner_w, inner_h = slot_inner(layout.slot)
+    assert inner_w >= text_width("00", scale) + 2
+    assert inner_h >= line_height(scale)
+    chamber = CHAMBERS[5]
+    for items, _, bar in all_items(layout, chamber):
+        slots = [item for item in items if item.kind == "slot"]
+        for slot in slots:
+            assert inside(slot.rect, bar)
+            inner_w, inner_h = slot_inner(slot.rect[2])
+            assert inner_w >= text_width("00", scale) + 2
+            assert inner_h >= line_height(scale)
+
+
+@pytest.mark.parametrize(
+    "width,height,expected",
+    [
+        (1280, 720, (1, 2, 3)),
+        (1920, 1080, (1, 2, 3)),
+        (640, 480, (1, 1, 2)),
+        (3840, 2160, (4, 5, 6)),
+    ],
+)
+def test_text_size_steps_the_automatic_scale_down_and_up(width, height, expected):
+    sizes = [sized_scale(width, height, size) for size in ("small", "normal", "large")]
+    assert tuple(sizes) == expected
+    assert sizes[1] == Layout.fit(width, height).text_scale
+    assert sized_scale(width, height, "nonsense") == sizes[1]
 
 
 @pytest.mark.parametrize("width,height", [(1280, 720), (1920, 1080)])

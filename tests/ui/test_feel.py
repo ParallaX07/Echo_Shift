@@ -394,3 +394,21 @@ def test_the_setting_is_a_row_that_flips_and_saves(player):
     assert progress.load(3).settings.reduce_flashing
     game.update()
     assert game.motion.reduce_flashing
+
+
+def test_text_size_is_a_row_that_steps_clamps_refits_and_saves(player):
+    game = player.game
+    assert "text_size" in app.SETTINGS_ITEMS
+    assert game.settings_value("text_size") == "< Normal >"
+    normal = game.layout.text_scale
+    game.change_setting("text_size", 1)
+    assert game.settings_value("text_size") == "< Large >"
+    assert game.layout.text_scale == normal + 1
+    game.change_setting("text_size", 1)  # clamps at the end
+    assert game.progress.settings.text_size == "large"
+    assert progress.load(3).settings.text_size == "large"
+    game.change_setting("text_size", 1, wrap=True)  # Enter wraps round
+    assert game.progress.settings.text_size == "small"
+    assert game.layout.text_scale == max(1, normal - 1)
+    game.change_setting("text_size", -1)
+    assert game.progress.settings.text_size == "small"

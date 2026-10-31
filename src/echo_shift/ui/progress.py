@@ -10,6 +10,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from echo_shift.paths import user_data_dir
+from echo_shift.ui.layout import TEXT_SIZES
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +31,7 @@ class Settings:
     reduced_motion: bool = False
     crt: bool = False
     reduce_flashing: bool = False
+    text_size: str = "normal"
 
 
 @dataclass
@@ -74,6 +76,8 @@ def _settings(value: object) -> Settings:
         found = value.get(name)
         if isinstance(found, bool):
             setattr(settings, name, found)
+    if value.get("text_size") in TEXT_SIZES:
+        settings.text_size = value["text_size"]
     return settings
 
 

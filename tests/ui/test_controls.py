@@ -175,6 +175,7 @@ def test_every_action_id_is_in_the_binding_table_and_keys_exist(phases):
         "sfx_volume",
         "reduced_motion",
         "reduce_flashing",
+        "text_size",
         "crt",
     }
     gameplay = {

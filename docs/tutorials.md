@@ -77,7 +77,7 @@ preserves the objective.
 
 **Esc or P pauses** and resumes the same step. The pause menu holds Resume, Undo,
 Retry from launch, Restart chamber, Re-record, Chamber select, Settings
-(music and SFX volume, mute, reduced motion, reduce flashing, fullscreen), Controls (opens the
+(music and SFX volume, mute, reduced motion, reduce flashing, text size, fullscreen), Controls (opens the
 guide's Controls page) and Quit to title. **C clears power and recording and
 restarts a guided lesson**. **R after launch restores the engine's launch
 snapshot**; during a lesson it returns guidance to the first replay action. R

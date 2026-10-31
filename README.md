@@ -130,9 +130,9 @@ chamber has introduced.
 
 In the guide, the arrow keys or WASD (or the previous and next rows) change
 page, and Esc, E or a right-click closes it. The pause menu has a Settings panel
-with music volume, SFX volume, mute, reduced motion, reduce flashing, an optional
-CRT look (scanlines, off by default) and fullscreen (use Left and Right, or click
-a row's left or right half); settings are saved with your progress. Reduced
+with music volume, SFX volume, mute, reduced motion, reduce flashing, text size
+(Small, Normal or Large), an optional CRT look (scanlines, off by default) and
+fullscreen (use Left and Right, or click a row's left or right half); settings are saved with your progress. Reduced
 motion shows every change at its end state; reduce flashing only removes the
 flashes (the shock, the conduit flash and the red refusal outline) and keeps the
 movement.

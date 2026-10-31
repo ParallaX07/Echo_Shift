@@ -35,7 +35,7 @@ def test_round_trip_keeps_everything_and_writes_the_version(tmp_path):
     saved = progress.Progress(
         unlocked=3,
         goals={"1": {"turns": True, "recorded": False}},
-        settings=progress.Settings(3, 0, True, True, True, True),
+        settings=progress.Settings(3, 0, True, True, True, True, "large"),
     )
     progress.save(saved, tmp_path)
     assert json.loads((tmp_path / "progress.json").read_text()) == {
@@ -48,10 +48,22 @@ def test_round_trip_keeps_everything_and_writes_the_version(tmp_path):
             "reduced_motion": True,
             "crt": True,
             "reduce_flashing": True,
+            "text_size": "large",
         },
         "version": 2,
     }
     assert progress.load(3, tmp_path) == saved
+
+
+def test_text_size_defaults_to_normal_and_rejects_anything_else(save):
+    assert progress.Settings().text_size == "normal"
+    for given in ("small", "normal", "large"):
+        loaded = save(json.dumps({"settings": {"text_size": given}}))
+        assert loaded.settings.text_size == given
+    for bad in ("huge", "Large", 2, None, True, ["small"]):
+        loaded = save(json.dumps({"settings": {"text_size": bad, "mute": True}}))
+        assert loaded.settings.text_size == "normal" and loaded.settings.mute
+    assert save(json.dumps({"settings": {"mute": True}})).settings.text_size == "normal"
 
 
 def test_reduce_flashing_is_its_own_saved_setting_and_older_saves_lack_it(save):

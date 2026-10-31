@@ -371,7 +371,7 @@ WASD/arrow keys and Enter or a mouse click on an unlocked card; menus do not
 advance turns. Completing a chamber unlocks the next one, stored as an
 `unlocked` integer in the per-user progress file, which also holds a `version`,
 per-chamber `goals` and player `settings` (volumes 0-7, mute, reduced motion,
-CRT, reduce flashing). A missing or damaged field falls back to its default and never clears
+CRT, reduce flashing, text size: small, normal or large). A missing or damaged field falls back to its default and never clears
 valid unlocks. Validated guided steps, lesson summaries and ordered hints live
 in each chamber JSON; their text names keys only through placeholders that the
 action table fills in. Each visit offers a guided lesson (Enter) or free play

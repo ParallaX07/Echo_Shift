@@ -10,6 +10,32 @@ ROOM_ROWS = 7  # tile rows the room shows at the smallest tile size
 FONT_ADVANCE = 0.602  # DejaVu Sans Mono advance in em; the width is rounded up.
 
 
+TEXT_SIZES = ("small", "normal", "large")
+
+
+def sized_scale(width: int, height: int, size: str = "normal") -> int:
+    """The text scale for a window: the automatic one, a step down or a step up."""
+    cell = max(1, min(height // 9, width // 16))
+    auto = max(1, round(cell / 48))
+    return max(1, auto + {"small": -1, "large": 1}.get(size, 0))
+
+
+def slot_inner(size: int) -> tuple[int, int]:
+    """Width and height of the empty space inside a size-pixel timeline slot frame."""
+    return size * 35 // 96, size * 40 // 96
+
+
+def slot_size(scale: int) -> int:
+    """Timeline slot size: 24 per text step, grown until its number fits inside."""
+    size = 24 * scale
+    need = text_width("00", scale) + 2
+    while not (
+        slot_inner(size)[0] >= need and slot_inner(size)[1] >= line_height(scale)
+    ):
+        size += 1
+    return size
+
+
 def font_size(scale: int) -> int:
     return max(12, scale * 6 + 4)
 
@@ -81,7 +107,7 @@ class Layout:
         pad = 3 * scale
         row = line_height(scale) + pad
         top_h = 2 * row + 3 * pad
-        bottom_h = 24 * scale + row + 3 * pad
+        bottom_h = slot_size(scale) + row + 3 * pad
         room_h = max(1, height - top_h - bottom_h)
         return cls(
             width,
@@ -119,7 +145,7 @@ class Layout:
 
     @property
     def slot(self) -> int:
-        return 24 * self.text_scale
+        return slot_size(self.text_scale)
 
     def top_rows(self) -> tuple[Rect, Rect]:
         x, y, w, _ = self.top
