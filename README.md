@@ -431,6 +431,11 @@ itself and uninstalled. Pushing a tag `v<version>` that matches `version` in
 Running the workflow by hand from the Actions tab is a dry run: it builds
 everything and uploads workflow artifacts without publishing a release.
 
+If the repository has the secret `BUTLER_API_KEY` and the variable
+`ITCH_TARGET` (`user/game`), the tag workflow also pushes the portable Windows,
+Linux and Apple silicon builds to itch.io with `butler`. Without them it skips
+that step ([details](docs/releases/README.md)).
+
 To cut a release:
 
 1. Bump `version` in `pyproject.toml` and run `uv lock`.

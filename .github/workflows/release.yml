@@ -289,3 +289,62 @@ jobs:
             --title "Echo Shift $VERSION" \
             --notes-file "docs/releases/$VERSION.md" \
             --verify-tag
+
+  # Optional: mirrors the release builds to itch.io. It needs the BUTLER_API_KEY
+  # secret and the ITCH_TARGET variable (`user/game`); without either it
+  # succeeds without doing anything. Intel Macs are not pushed (the mac channel
+  # is the Apple silicon build) and keep using the GitHub release asset.
+  itch:
+    name: itch.io
+    needs: [meta, release]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+      BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+      ITCH_TARGET: ${{ vars.ITCH_TARGET }}
+      BUTLER_VERSION: 15.32.0
+      BUTLER_SHA256: 2335971394ef6596f95ded0833e85ee28755e13761716ef4c91d6b11f69162f5
+    steps:
+      - id: gate
+        run: |
+          if [ -n "$BUTLER_API_KEY" ] && [ -n "$ITCH_TARGET" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "BUTLER_API_KEY or ITCH_TARGET is not set; skipping the itch.io push."
+          fi
+      - if: steps.gate.outputs.enabled == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows
+          path: artifacts/windows
+      - if: steps.gate.outputs.enabled == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux
+          path: artifacts/linux
+      - if: steps.gate.outputs.enabled == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-arm64
+          path: artifacts/mac
+      - name: Install butler
+        if: steps.gate.outputs.enabled == 'true'
+        run: |
+          curl -fsSL -o butler.zip "https://broth.itch.zone/butler/linux-amd64/$BUTLER_VERSION/archive/default"
+          echo "$BUTLER_SHA256  butler.zip" | sha256sum --check
+          unzip -q butler.zip -d butler
+          chmod +x butler/butler
+      # itch.io patches folders, so the portable builds are unpacked and the
+      # installer, AppImage and zip files are not uploaded.
+      - name: Push the builds
+        if: steps.gate.outputs.enabled == 'true'
+        run: |
+          mkdir -p push/windows push/linux push/mac
+          unzip -q "artifacts/windows/Echo_Shift-$VERSION-windows-x64.zip" -d push/windows
+          tar -xzf "artifacts/linux/Echo_Shift-$VERSION-linux-x86_64.tar.gz" -C push/linux
+          unzip -q "artifacts/mac/Echo_Shift-$VERSION-macos-arm64.zip" -x '__MACOSX/*' -d push/mac
+          for channel in windows linux mac; do
+            butler/butler push "push/$channel" "$ITCH_TARGET:$channel" \
+              --userversion "$VERSION" --if-changed
+          done
