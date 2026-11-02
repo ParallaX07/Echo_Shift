@@ -91,14 +91,14 @@ def _read(path: Path) -> dict | None:
     """The save as a dict, None when the file is absent.
 
     Raises ValueError when it exists but cannot be trusted: not UTF-8 JSON, not
-    an object, or written by a newer build than this one.
+    an object, or written by a newer build than this one. Any other OSError (a
+    file briefly locked by a scanner or sync client) says nothing about the
+    contents and is left to the caller.
     """
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
-    except (OSError, ValueError) as error:
-        raise ValueError(str(error)) from error
     if not isinstance(data, dict):
         raise ValueError("save is not an object")  # noqa: TRY004
     version = data.get("version")
@@ -107,8 +107,10 @@ def _read(path: Path) -> dict | None:
     return data
 
 
-def _set_aside(path: Path) -> None:
-    """Rename an unreadable save to progress.corrupt-<timestamp>.json, warn once."""
+def _set_aside(path: Path) -> bool:
+    """Rename an unreadable save to progress.corrupt-<timestamp>.json, warn once.
+
+    False when it could not be moved."""
     global _warned
     stamp = time.strftime("%Y%m%d-%H%M%S")
     target = path.with_name(f"progress.corrupt-{stamp}.json")
@@ -121,9 +123,11 @@ def _set_aside(path: Path) -> None:
         moved = f"moved to {target.name}"
     except OSError:
         moved = "and could not be moved aside"
+        target = None
     if not _warned:
         _warned = True
         logger.warning("Unreadable save %s: %s", path.name, moved)
+    return target is not None
 
 
 def load(level_count: int, directory: Path | None = None) -> Progress:
@@ -139,10 +143,12 @@ def load(level_count: int, directory: Path | None = None) -> Progress:
     except ValueError:
         _set_aside(path)
         data = None
+    except OSError:
+        data = None  # locked for now: leave it alone and use the backup
     if data is None:
         try:
             data = _read(directory / BACKUP_NAME)
-        except ValueError:
+        except (ValueError, OSError):
             data = None
     if data is None:
         return Progress()
@@ -167,10 +173,15 @@ def save(progress: Progress, directory: Path | None = None) -> None:
             stream.flush()
             os.fsync(stream.fileno())
         try:
-            if _read(path) is not None:
-                os.replace(path, path.with_name(BACKUP_NAME))
+            good = _read(path) is not None
         except ValueError:
-            _set_aside(path)  # never overwrite it, never let it replace the backup
+            good = False
+            if not _set_aside(path):  # never overwrite what could not be moved
+                raise OSError(f"{path.name} is unreadable and could not be set aside")
+        except OSError:
+            good = False  # locked just now: no backup this time
+        if good:
+            os.replace(path, path.with_name(BACKUP_NAME))
         os.replace(name, path)
     except BaseException:
         with contextlib.suppress(OSError):

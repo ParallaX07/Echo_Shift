@@ -289,11 +289,8 @@ class Audio:
         position = self.player.play_pos(MUSIC_CHANNELS[0])
         return 0.0 if position is None else float(position[1])
 
-    def sync_music(self, wanted: str | None, hold: bool = False) -> None:
-        """Switch when the screen's track changes; follow a finished one. While the
-        clear is held the change waits for the call that follows it."""
-        if hold:
-            return
+    def sync_music(self, wanted: str | None) -> None:
+        """Switch when the screen's track changes; follow a finished one."""
         if wanted != self.target:
             self.target = wanted
             self.play_music(wanted)

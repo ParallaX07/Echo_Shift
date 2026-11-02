@@ -150,6 +150,25 @@ def test_concept_card_closes_on_enter_click_or_the_action_itself(player):
     assert game.state.phase is Phase.RECORDING and not game.lesson.card_open
 
 
+def test_enter_on_a_launch_card_only_closes_it_once_echo_left_enter(player):
+    game = player.game
+    game.open_level(1)
+    player.press("RETURN")
+    for _ in range(3):
+        player.press("LEFT")
+    player.press("E")
+    while game.lesson.current.id != "record":
+        do_step(player)
+    assert game.lesson.card_open
+    assert controls.rebind("wait", "KEY_RETURN").changed
+    assert "KEY_RETURN" not in controls.key_names("echo")
+    performed = []
+    game.perform = performed.append
+    player.press("RETURN")
+    assert not game.lesson.card_open and game.lesson.current.id == "record"
+    assert performed == []  # the key is Wait's now, and the card used it up
+
+
 def test_a_step_without_a_concept_shows_no_card_and_the_next_step_line(player):
     game = player.game
     game.open_level(1)

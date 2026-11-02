@@ -312,7 +312,10 @@ def test_confirming_the_card_during_the_hold_is_not_lost(player):
     final_step(player, game, last, "RETURN")
     assert game.level == 2  # on to the next chamber at once
     assert not game.motion.clear_held()
-    assert effects_heard(player).count("clear") == 1
+    heard = effects_heard(player)
+    assert heard and heard[-1] != "clear"  # the new screen's cue is not buried
+    assert "clear" not in heard and game.audio.deferred is None
+    assert game.audio.current != "clear_sting"  # the music follows the new screen
 
 
 def test_reduced_motion_clears_with_no_hold_and_the_sting_at_once(player):

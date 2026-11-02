@@ -581,6 +581,35 @@ def test_with_the_drawer_open_the_player_and_the_preview_stay_in_view(player, nu
     )
 
 
+def test_the_drawer_view_snaps_on_the_focus_but_replay_tracks_the_player(
+    player, monkeypatch
+):
+    game = player.game
+    game.open_level(1)
+    game.modal = game.lesson = None
+    calls = []
+    follow = game.camera.follow
+
+    def spy(*args, **kwargs):
+        calls.append(args[6] if len(args) > 6 else kwargs.get("anchor"))
+        return follow(*args, **kwargs)
+
+    monkeypatch.setattr(game.camera, "follow", spy)
+    state = game.state
+    (console,) = state.chamber.consoles
+    game.state = replace(state, player=console)
+    game.pending = frozenset({"lift-power"})
+    game.console = True
+    game.draw()
+    assert calls == [None]  # the view's own jumps decide a snap, as they always did
+    game.console = False
+    game.state = replace(
+        game.state, phase=Phase.REPLAY, echo_position=state.chamber.start
+    )
+    game.draw()
+    assert calls[-1] == (game.state.player.x + 0.5, game.state.player.y + 0.5)
+
+
 MOVES = {
     "up": Move(0, -1),
     "right": Move(1, 0),

@@ -222,6 +222,50 @@ def test_save_never_backs_up_a_corrupt_file_over_the_good_backup(tmp_path):
     assert progress.load(3, tmp_path).unlocked == 3
 
 
+def lock_reads(monkeypatch, name):
+    """Reading the named file fails like a file briefly held by a scanner."""
+    real = Path.read_text
+
+    def read_text(self, *args, **kwargs):
+        if self.name == name:
+            raise PermissionError("locked")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+
+
+def test_a_locked_save_is_skipped_not_set_aside_and_the_backup_loads(
+    tmp_path, monkeypatch
+):
+    progress.save(progress.Progress(unlocked=2), tmp_path)
+    progress.save(progress.Progress(unlocked=3), tmp_path)
+    lock_reads(monkeypatch, "progress.json")
+    assert progress.load(3, tmp_path).unlocked == 2
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "progress.bak.json",
+        "progress.json",
+    ]
+    (tmp_path / "progress.bak.json").unlink()  # no backup either: defaults, no renames
+    assert progress.load(3, tmp_path) == progress.Progress()
+    assert [p.name for p in tmp_path.iterdir()] == ["progress.json"]
+    assert json.loads((tmp_path / "progress.json").read_bytes())["unlocked"] == 3
+
+
+def test_a_failed_set_aside_aborts_the_save_and_keeps_the_unreadable_file(
+    tmp_path, monkeypatch
+):
+    (tmp_path / "progress.json").write_text("{")
+    monkeypatch.setattr(progress.os, "replace", fail_replace)
+    with pytest.raises(OSError):
+        progress.save(progress.Progress(unlocked=3), tmp_path)
+    assert (tmp_path / "progress.json").read_text() == "{"
+    assert [p.name for p in tmp_path.iterdir()] == ["progress.json"]
+
+
+def fail_replace(*args, **kwargs):
+    raise PermissionError("held")
+
+
 def test_load_falls_back_to_the_backup_before_defaults(tmp_path):
     progress.save(progress.Progress(unlocked=2), tmp_path)
     progress.save(progress.Progress(unlocked=3), tmp_path)

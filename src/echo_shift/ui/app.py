@@ -142,7 +142,8 @@ FLASH_FRAMES = FPS * 2 // 5  # the red room outline after a refusal
 # Held-key repeat for the settings values, in frames (moves use the walk timing).
 REPEAT_HOLD, REPEAT_RATE = FPS * 4 // 15, FPS // 6
 ECHO_EVENTS = {"record": "enter", "save": "enter", "launch": "launch"}
-ENTER_ACTIONS = {"enter", "launch", "apply"}
+# The binding behind each lesson step that Enter can also perform.
+STEP_BINDING = {"enter": "echo", "launch": "echo", "apply": "apply", "wait": "wait"}
 GATED_IDS = (
     "move_up",
     "move_down",
@@ -647,9 +648,10 @@ class Game:
         self.step_frame()
         self.track_preview()
         self.animate(before, mode)
-        self.motion.set_drawer(
-            self.console, self.mode == mode and self.state.chamber is before.chamber
-        )
+        same_screen = self.mode == mode and self.state.chamber is before.chamber
+        self.motion.set_drawer(self.console, same_screen)
+        if not same_screen:
+            self.audio.deferred = None  # the card was left: its clear sound is stale
         self.hear(before, seen)
         self.walker.tick(self.played)
         self.motion.tick()
@@ -889,13 +891,18 @@ class Game:
     def dismiss_card(self) -> bool:
         """Close a concept card on Enter or a click. True when the input is used up.
 
-        Enter also performs the step's own action when that action uses Enter.
+        Enter also performs the step's own action while that action is on Enter.
         """
         clicked = self.menu_click(self.lesson_card_rect)
         if not clicked and not self.pressed("apply"):
             return False
         self.lesson.card_open = False
-        return clicked or self.lesson.current.action not in ENTER_ACTIONS
+        binding = STEP_BINDING.get(self.lesson.current.action)
+        return (
+            clicked
+            or binding is None
+            or "KEY_RETURN" not in controls.key_names(binding)
+        )
 
     def guide_input(self) -> None:
         clicked = self.clicked_row()
@@ -1626,7 +1633,7 @@ class Game:
         shown_x, shown_y, _ = self.motion.player(state.player)
         size = (port[2] / cell, port[3] / cell)
         player = (shown_x + 0.5, shown_y + 0.5)
-        focus, exact = player, False
+        focus, exact, anchor = player, False, None
         if self.console:  # keep what the pending choice changes in view with the player
             shown = cues.console_preview(state, self.pending)
             devices_moved = shown.losing | shown.gaining
@@ -1645,8 +1652,9 @@ class Game:
             at = state.echo_position
             echo = drawn[:2] if drawn else (at.x, at.y)
             focus = camera.pair_focus(player, (echo[0] + 0.5, echo[1] + 0.5), size)
+            anchor = player  # the pair may split; only the player's jumps snap
         view_at = self.camera.follow(
-            focus, size, bounds, (base, layout.room), reduced, exact, player
+            focus, size, bounds, (base, layout.room), reduced, exact, anchor
         )
         origin_x, origin_y = camera.view_origin(port, cell, view_at)
         view = (cell, origin_x, origin_y)
