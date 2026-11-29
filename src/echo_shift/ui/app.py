@@ -30,6 +30,7 @@ from echo_shift.ui import (
     goals,
     guide,
     icon,
+    ideas,
     motion,
     panel,
     pointer,
@@ -3045,6 +3046,7 @@ class Game:
             self.draw_panel(
                 f"CHAMBER {self.level:02} / LEARN TO PLAY",
                 [
+                    *ideas.intro_lines(self.state.chamber.idea),
                     panel.choice(
                         "START GUIDED LESSON",
                         "step-by-step explanations with checked actions.",

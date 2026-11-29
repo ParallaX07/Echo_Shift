@@ -2,8 +2,11 @@
 
 Every chamber visit starts with a choice. **Enter starts the guided lesson**;
 **F starts free play**. Previously unlocked chambers offer both choices again.
-Reading or selecting a mode never advances the engine. Existing progress saves
-continue to contain only the highest `unlocked` chamber.
+The start card also names the one new idea of the chamber and what it builds
+on, in guided and free play alike, and reminds you that hints are free: they
+never cost turns or goals. Reading or selecting a mode never advances the
+engine. Existing progress saves continue to contain only the highest `unlocked`
+chamber.
 
 A guided step is one instruction. It sits on the **Next step** line at the top
 of the screen, and a yellow outline marks its target tile, timeline slot or
