@@ -3,6 +3,21 @@
 import ctypes
 import ctypes.util
 import sys
+from pathlib import Path
+
+
+def load_sdl() -> ctypes.CDLL | None:
+    """Open the SDL2 that Pyxel uses: the system copy, else the one it bundles."""
+    import pyxel
+
+    bundled = Path(pyxel.__file__).parent / "libs" / "libSDL2-2.0.so.0"
+    for library in (ctypes.util.find_library("SDL2"), "libSDL2-2.0.so.0", bundled):
+        if library:
+            try:
+                return ctypes.CDLL(str(library))
+            except OSError:
+                pass
+    return None
 
 
 class Rect(ctypes.Structure):
@@ -38,9 +53,8 @@ class Display:
                 ctypes.POINTER(MonitorInfo),
             ]
         if not self.win32:
-            library = ctypes.util.find_library("SDL2")
-            if library:
-                self.sdl = ctypes.CDLL(library)
+            self.sdl = load_sdl()
+            if self.sdl:
                 self.sdl.SDL_GetKeyboardFocus.restype = ctypes.c_void_p
                 self.sdl.SDL_GetMouseFocus.restype = ctypes.c_void_p
                 self.sdl.SDL_GetWindowFlags.argtypes = [ctypes.c_void_p]
