@@ -1,6 +1,6 @@
 [project]
 name = "echo-shift"
-version = "0.1.0"
+version = "0.2.0"
 description = "A single-player turn-based puzzle game"
 readme = "README.md"
 authors = [
